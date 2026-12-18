@@ -35,6 +35,7 @@ class Runner:
         self.robot_folder = None
         self.robot_params = None
         self.run_robot_process = None
+        self.stop_requested = False
         self.branch = None
         self.url = self.clean_url(kwargs.get("url","https://robot-console-a73e07ff7a0d.herokuapp.com/"))
         self.machine_id = kwargs.get("machine_id")
@@ -174,19 +175,92 @@ class Runner:
                 self.send_log("Execution Resumed")
 
     def stop_execution(self):
-        """ This method is used to stop the execution. """
-        if self.run_robot_process:
-            if self.run_robot_process.poll() is None:
-                if platform.system() == 'Windows':
-                    p = psutil.Process(self.run_robot_process.pid)
-                    for child in p.children(recursive=True):
-                        child.kill()
-                    p.kill()
-                else:
-                    os.killpg(self.run_robot_process.pid, signal.SIGKILL)
-        self.run_robot_process = None
+        """
+        Mata el proceso del robot y todos sus descendientes.
 
+        También mata los procesos que siguen usando la carpeta del robot aunque ya no
+        cuelguen del proceso lanzado (p. ej. el python real cuando el lanzador del venv
+        ya ha muerto). Si alguno sigue vivo, el venv queda bloqueado y la siguiente
+        ejecución falla con "Permission denied" en venv\\Scripts\\python.exe.
 
+        Returns:
+            list: procesos que siguen vivos tras intentar matarlos (vacía si todo ha parado).
+        """
+        self.stop_requested = True
+        process = self.run_robot_process
+        targets = []
+        if process is not None:
+            targets += self._process_tree(process.pid)
+        targets += self.robot_folder_processes()
+        alive = self._kill_processes(targets)
+        if alive:
+            self.send_log("Stop: siguen vivos los procesos " +
+                          ", ".join(str(p.pid) for p in alive), "syex")
+        else:
+            self.send_log("Execution Stopped")
+        return alive
+
+    def is_running(self):
+        """True si hay un proceso de robot lanzado por este runner que sigue vivo."""
+        process = self.run_robot_process
+        return process is not None and process.poll() is None
+
+    @staticmethod
+    def _process_tree(pid):
+        """Proceso pid y todos sus descendientes (el padre primero)."""
+        try:
+            parent = psutil.Process(pid)
+        except psutil.NoSuchProcess:
+            return []
+        procs = [parent]
+        try:
+            procs += parent.children(recursive=True)
+        except psutil.Error:
+            pass
+        return procs
+
+    def robot_folder_processes(self, robot_folder=None):
+        """
+        Procesos que ejecutan algo de la carpeta del robot: el python del venv,
+        el main.py del robot o cualquier programa lanzado desde esa carpeta.
+        No incluye el propio runner.
+        """
+        robot_folder = robot_folder or self.robot_folder
+        if not robot_folder:
+            return []
+        folder = os.path.normcase(os.path.abspath(robot_folder))
+        own_pid = os.getpid()
+        found = []
+        for p in psutil.process_iter(["pid", "exe", "cmdline"]):
+            if p.info["pid"] == own_pid:
+                continue
+            exe = os.path.normcase(p.info.get("exe") or "")
+            cmdline = os.path.normcase(" ".join(p.info.get("cmdline") or []))
+            # Separador detrás para no confundir C:\Robot\ABC con C:\Robot\ABC2
+            if any(folder + sep in text for text in (exe, cmdline) for sep in ("\\", "/", '"', " ")) \
+                    or exe.endswith(folder) or cmdline.endswith(folder):
+                found.append(p)
+        return found
+
+    @staticmethod
+    def _kill_processes(procs, timeout=15):
+        """
+        Mata cada proceso por separado: si uno ya ha terminado (NoSuchProcess) se sigue
+        con el resto en lugar de abortar. Devuelve los que siguen vivos tras esperar.
+        """
+        unique = {}
+        for p in procs:
+            unique[p.pid] = p
+        procs = list(unique.values())
+        for p in procs:
+            try:
+                p.kill()
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.Error as e:
+                print(f"No se pudo matar el proceso {p.pid}: {e}")
+        _, alive = psutil.wait_procs(procs, timeout=timeout)
+        return alive
 
     def copy_repo(self):
         """ This method is used to copy the robot repository. """
@@ -236,22 +310,32 @@ class Runner:
 
         command = " && ".join(command)
 
-        self.run_robot_process = subprocess.Popen(command,
-                                                  shell=True,
-                                                  bufsize=1,
-                                                  stdout=subprocess.PIPE,
-                                                  stderr=subprocess.STDOUT,
-                                                  encoding='utf-8',
-                                                  errors='replace',
-                                                  creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
-                                                  )
+        self.stop_requested = False
+        if platform.system() == 'Windows':
+            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+            preexec = {}
+        else:
+            creationflags = 0
+            preexec = {"start_new_session": True}
+        process = subprocess.Popen(command,
+                                   shell=True,
+                                   bufsize=1,
+                                   stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT,
+                                   encoding='utf-8',
+                                   errors='replace',
+                                   creationflags=creationflags,
+                                   **preexec)
+        self.run_robot_process = process
 
         self.set_status("working")
 
+        # Se lee del proceso local, no de self.run_robot_process: stop_execution lo
+        # pone a None y el bucle fallaba con AttributeError dejando el pipe sin leer.
         while True:
             #Get Realtime Output
-            realtime_output = self.run_robot_process.stdout.readline()
-            if realtime_output == '' and self.run_robot_process.poll() is not None:
+            realtime_output = process.stdout.readline()
+            if realtime_output == '' and process.poll() is not None:
                 break
             if realtime_output:
                 if "error" in realtime_output.strip().lower():
@@ -259,15 +343,17 @@ class Runner:
                 else:
                     self.send_log(realtime_output.strip())
                 sys.stdout.flush()
+        process.wait()
         self.finish_execution()
-        if self.run_robot_process.returncode == 0:
-            self.set_status("ok")
-        elif self.run_robot_process.returncode == 15:
+        if self.stop_requested or process.returncode == 15:
             self.set_status("stopped")
+        elif process.returncode == 0:
+            self.set_status("ok")
         else:
             self.set_status("fail")
 
-        self.run_robot_process = None
+        if self.run_robot_process is process:
+            self.run_robot_process = None
 
 
     def finish_execution(self):

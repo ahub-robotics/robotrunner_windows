@@ -68,6 +68,13 @@ def set_robot_status():
 @app.route('/run', methods=['POST'])
 def run_robot():
     data = request.json
+    if server.is_running():
+        # Antes se aceptaba y se pisaba el proceso en curso: el /stop siguiente ya no
+        # apuntaba al robot vivo y este seguía bloqueando el venv.
+        return app.response_class(
+            response=json.dumps({'message': "busy", 'execution': server.execution_id}),
+            status=409,
+            mimetype='application/json')
     try:
 
         executor.submit(server.run, data)
@@ -90,21 +97,27 @@ def run_robot():
 
 @app.route('/stop', methods=['GET'])
 def stop_robot():
+    """
+    Para la ejecución y comprueba que no queda ningún proceso del robot vivo.
+    200 {"message": "stopped"} solo si todo ha parado; 500 con los pid que sobreviven
+    si no, para que la consola no marque como parada una ejecución que sigue viva.
+    """
     try:
-        server.stop()
-        response = app.response_class(
-            response=json.dumps({'message': "OK"}),
-            status=200,
-            mimetype='application/json'
-        )
+        alive = server.stop()
     except Exception as e:
-        server.set_status("fail")
-        response = app.response_class(
-            response=json.dumps({'message': e.__str__()}),
-            status=200,
-            mimetype='application/json'
-        )
-    return response
+        return app.response_class(
+            response=json.dumps({'message': "error", 'error': e.__str__()}),
+            status=500,
+            mimetype='application/json')
+    if alive:
+        return app.response_class(
+            response=json.dumps({'message': "alive", 'alive_pids': [p.pid for p in alive]}),
+            status=500,
+            mimetype='application/json')
+    return app.response_class(
+        response=json.dumps({'message': "stopped"}),
+        status=200,
+        mimetype='application/json')
 
 
 @app.route('/pause', methods=['GET'])

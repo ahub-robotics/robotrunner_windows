@@ -327,3 +327,33 @@ def test_queues_api_is_preferred_when_available(console):
     assert found["source"] == "console" and found["queues"][0]["queue_id"] == "QEXTERNA00000001"
     queue = executor.invoke("console_get_queue", {"queue_id": "QEXTERNA00000001"})["data"]
     assert queue["source"] == "console" and queue["name"] == "externa"
+
+
+def test_launch_request_and_robot_env(tmp_path):
+    from toolset.console import launch_request, load_robot_env
+
+    assert launch_request({"params": {"request": "  Descarga el informe  "}}) == "Descarga el informe"
+    assert launch_request({"params": {"peticion": "Otra"}}) == "Otra"
+    assert launch_request({"params": {}}) is None
+    assert launch_request(None) is None
+    env_file = tmp_path / "rpa-agent.env"
+    env_file.write_text("OPENROUTER_API_KEY=clave\nYA_DEFINIDA=nueva\n")
+    environ = {"RPA_ENV_FILE": str(env_file), "YA_DEFINIDA": "vieja"}
+    assert load_robot_env(environ) == str(env_file)
+    assert environ["OPENROUTER_API_KEY"] == "clave" and environ["YA_DEFINIDA"] == "vieja"
+    assert load_robot_env({"RPA_ENV_FILE": str(tmp_path / "no-existe.env")}) is None
+
+
+def test_file_lock_is_exclusive(tmp_path):
+    from toolset.file_lock import lock_file, unlock_file
+
+    path = tmp_path / "x.lock"
+    with open(path, "w") as first, open(path, "w") as second:
+        lock_file(first)
+        import os
+        if os.name != "nt":  # flock es por descripción de archivo: el segundo handle debe chocar
+            with pytest.raises(BlockingIOError):
+                lock_file(second, blocking=False)
+        unlock_file(first)
+        lock_file(second, blocking=False)
+        unlock_file(second)

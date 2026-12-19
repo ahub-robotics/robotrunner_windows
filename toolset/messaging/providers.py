@@ -10,7 +10,7 @@ petición de envío salió pero no hubo respuesta: el ejecutor no la repite a ci
 """
 from __future__ import annotations
 
-import fcntl
+from toolset.file_lock import lock_file, unlock_file
 import json
 import mimetypes
 import os
@@ -175,11 +175,11 @@ class TelegramProvider(Provider):
         path = self._inbox()
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path.with_suffix(".lock"), "w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            lock_file(handle)
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                unlock_file(handle)
 
     def _updates(self) -> list[dict]:
         with self._locked():

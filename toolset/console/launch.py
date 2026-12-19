@@ -44,3 +44,38 @@ def apply_launch_arguments(argv: list[str], environ: dict | None = None) -> dict
     if isinstance(params, Mapping):
         environ["ROBOT_CONSOLE_PARAMS"] = json.dumps(dict(params), ensure_ascii=False, default=str)
     return {key: value for key, value in data.items() if key != "token"}
+
+
+# Claves de ``params`` que traen la petición en lenguaje natural del proceso a ejecutar.
+REQUEST_KEYS = ("request", "peticion", "petición", "Request", "REQUEST")
+# Archivo de secretos de la máquina del robot (fuera del repo, sobrevive a cada git pull).
+DEFAULT_ENV_FILE = "~/Robot/rpa-agent.env"
+
+
+def launch_request(launch: Mapping[str, Any] | None) -> str | None:
+    """Petición del proceso que la consola manda en ``params`` (None si no viene)."""
+    params = (launch or {}).get("params")
+    if not isinstance(params, Mapping):
+        return None
+    for key in REQUEST_KEYS:
+        value = params.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def load_robot_env(environ: dict | None = None) -> str | None:
+    """Carga los secretos de la máquina: ``RPA_ENV_FILE`` o ``~/Robot/rpa-agent.env``.
+
+    No pisa variables ya definidas. Devuelve la ruta cargada o None si no existe.
+    """
+    environ = os.environ if environ is None else environ
+    path = os.path.expanduser(environ.get("RPA_ENV_FILE") or DEFAULT_ENV_FILE)
+    if not os.path.isfile(path):
+        return None
+    from dotenv import dotenv_values
+
+    for key, value in dotenv_values(path).items():
+        if value is not None and key not in environ:
+            environ[key] = value
+    return path

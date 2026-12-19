@@ -19,7 +19,7 @@ pending ones of runs that already finished.
 """
 from __future__ import annotations
 
-import fcntl
+from toolset.file_lock import lock_file, unlock_file
 import json
 import os
 import time
@@ -69,11 +69,11 @@ class RunTabTracker:
     def _locked(self):
         self.registry.mkdir(parents=True, exist_ok=True)
         with open(self.registry / ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_file(lock)
             try:
                 yield
             finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+                unlock_file(lock)
 
     def _others_alive(self) -> bool:
         alive = False

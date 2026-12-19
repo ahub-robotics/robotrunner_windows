@@ -1,10 +1,18 @@
 import json
+import os
 import sys
 import textwrap
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
+
+from toolset.console.launch import load_robot_env, parse_launch_argument
+
+# Lanzado por Robot Runner: los agentes crean sus modelos al importarse y necesitan ya las
+# claves, así que los secretos de la máquina se cargan antes de importar nada más.
+if len(sys.argv) > 1 and parse_launch_argument(sys.argv[1]) is not None:
+    load_robot_env()
 
 from langchain_core.messages import HumanMessage
 
@@ -35,7 +43,7 @@ from agents.CaptchaSolverAgent import captcha_settings
 from agents.TransformAgent import transform_agent
 from agents.DatabaseAgent import database_task, close_database_runtimes
 from toolset.browser.tab_cleanup import RunTabTracker
-from toolset.console import apply_launch_arguments
+from toolset.console import apply_launch_arguments, launch_request
 
 
 def crear_agentes(config=None):
@@ -306,14 +314,39 @@ def build_config(execution_run_id, execution_directory, agent_logger):
 
 
 
+def _launched_by_console():
+    return len(sys.argv) > 1 and parse_launch_argument(sys.argv[1]) is not None
+
+
+def _prepare_unattended():
+    """Arranque desde Robot Runner: carpeta del robot, salida UTF-8 y secretos de la máquina."""
+    # El runner lanza main.py desde su propia carpeta: runs/, outputs/ y .rpa/ van junto al robot.
+    os.chdir(Path(__file__).resolve().parent)
+    # En Windows la tubería usa cp1252 y los acentos o emojis tumbarían el print.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    env_file = load_robot_env()
+    print(f"Robot Console · secretos de la máquina: {env_file or 'no hay archivo (RPA_ENV_FILE o ~/Robot/rpa-agent.env)'}")
+
+
 def main():
     # Lanzado por Robot Console: argv[1] trae RobotId, ExecutionId, url, token y params
     # (formato de robot-manager). Se exporta para que el agente console envíe logs y use colas.
-    apply_launch_arguments(sys.argv)
+    launch = apply_launch_arguments(sys.argv)
+    unattended = launch is not None
+    if unattended:
+        _prepare_unattended()
     # ---------------------------------------------------------
     # 1. DEFINIR LA TAREA
     # ---------------------------------------------------------
-    request = (
+    # Desde la consola, la petición llega en params["request"]; en local se usa esta.
+    request = launch_request(launch) if unattended else None
+    if unattended and not request:
+        print("❌ Robot Console no envió la petición: añade el parámetro 'request' al robot.", file=sys.stderr)
+        return {"status": "failed", "stage": "launch", "run_id": None,
+                "error": {"message": "Falta el parámetro 'request'."}, "outputs": {}}
+    request = request or (
         "Go to coches.net, accept cookies if necessary, "
         "and search for an Audi Q5. "
         "Filter results with a price between 25,000 and 30,000 EUR "
@@ -335,6 +368,11 @@ def main():
     )
 
     config = build_config(execution_run_id, execution_directory, agent_logger)
+    if unattended:
+        # Sin nadie delante de la terminal: las validaciones humanas van a una cola de la consola.
+        human = config["configurable"].setdefault("human", {})
+        if human.get("default_channel", "terminal") == "terminal":
+            human["default_channel"] = "robot_console"
 
     # Pestañas abiertas antes de la ejecución: no se tocan al limpiar.
     browser_tabs = RunTabTracker().start()
@@ -455,7 +493,9 @@ def main():
 
                 # Permite inspeccionar, responder, publicar eventos,
                 # reintentar y continuar utilizando el mismo ejecutor.
-                DebugConsole(executor).cmdloop()
+                # Lanzado por el runner no hay terminal: se termina con el estado tal cual.
+                if not unattended:
+                    DebugConsole(executor).cmdloop()
 
                 state = executor.inspect()
 
@@ -523,7 +563,9 @@ if __name__ == "__main__":
     import sys
 
     outcome = main()
-    if isinstance(outcome, dict) and outcome.get("status") in {"failed", "blocked", "aborted"}:
+    # Lanzado por el runner, una espera sin resolver tampoco es un final correcto.
+    failed_states = {"failed", "blocked", "aborted"} | ({"waiting"} if _launched_by_console() else set())
+    if isinstance(outcome, dict) and outcome.get("status") in failed_states:
         # Aviso final visible (tras el resumen de costes) y código de salida de error.
         status, stage, run_id = outcome["status"], outcome.get("stage", "execution"), outcome.get("run_id")
         print(f"\n❌ EJECUCIÓN FALLIDA · fase: {'planificación' if stage == 'planning' else stage}"

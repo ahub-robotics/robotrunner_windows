@@ -1,0 +1,34 @@
+# Dependencias del motor RPA (las mismas de pyproject.toml con los extras que usan los agentes).
+# Robot Runner las instala en el venv del robot antes de cada ejecución: pip install -r requirements.txt
+langchain>=1.4
+langchain-core>=1.7
+langgraph>=1.2.20,<2
+langgraph-checkpoint-sqlite>=3.1
+langchain-openrouter>=0.2
+pydantic>=2.11
+python-dotenv>=1.0
+requests>=2.31
+websockets>=15
+openpyxl>=3.1,<4
+lxml>=5
+cssselect>=1.2
+# web
+fastapi>=0.115
+uvicorn>=0.30
+# document
+Pillow>=11
+regex>=2024.11.6
+# system
+psutil>=6
+paramiko>=3.4
+cryptography>=42,<49
+jsonschema>=4.21
+PyYAML>=6
+# data
+pandas>=2.2
+SQLAlchemy>=2.0
+docxtpl>=0.18
+python-docx>=1.1
+xhtml2pdf>=0.2.16
+pypdf>=5
+Jinja2>=3.1

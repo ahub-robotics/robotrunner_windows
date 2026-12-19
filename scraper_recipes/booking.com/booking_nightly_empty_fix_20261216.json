@@ -1,0 +1,62 @@
+{
+  "recipe_id": "booking_nightly_empty_fix_20261216",
+  "domain": "booking.com",
+  "description": "",
+  "page_type": "list",
+  "item_selector": "#hprt-table tr[data-block-id]",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "room_type",
+      "selector": "a.hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": true
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No disponible en nuestra web para tus fechas",
+    "url_pattern": null
+  },
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-16T12:32:53",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2026-12-21&checkout=2026-12-22&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/calatrava-design-i.es.html?checkin=2026-12-24&checkout=2026-12-25&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-01-18&checkout=2027-01-19&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2026-12-22&checkout=2026-12-23&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-04-21&checkout=2027-04-22&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "room_type": 1.0
+    },
+    "fill_rate_unseen": {
+      "room_type": 1.0
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "recipe_id": "quotes_first_page_full",
+  "domain": "quotes.toscrape.com",
+  "description": "Text, Author y etiquetas de cada una de las diez citas en la página de listado; las etiquetas se toman únicamente de .tags dentro del bloque quote.",
+  "page_type": "list",
+  "item_selector": "div.quote",
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "Text",
+      "selector": ".text",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "Author",
+      "selector": ".author",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "Tags",
+      "selector": ".tags a.tag",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": true,
+      "join": ", ",
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://quotes\\.toscrape\\.com/?$",
+  "key_fields": [
+    "Text",
+    "Author"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T13:51:07",
+    "sample_urls": [
+      "https://quotes.toscrape.com/",
+      "https://quotes.toscrape.com/page/2/",
+      "https://quotes.toscrape.com/page/3/"
+    ],
+    "validation_urls": [
+      "https://quotes.toscrape.com/page/4/"
+    ],
+    "fill_rate_sample": {
+      "Text": 1.0,
+      "Author": 1.0,
+      "Tags": 0.967
+    },
+    "fill_rate_unseen": {
+      "Text": 1.0,
+      "Author": 1.0,
+      "Tags": 1.0
+    }
+  }
+}

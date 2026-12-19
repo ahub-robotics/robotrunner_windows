@@ -1,0 +1,147 @@
+{
+  "recipe_id": "booking_semanas_csv_capacity_fix_20261218",
+  "domain": "booking.com",
+  "description": "",
+  "page_type": "list",
+  "item_selector": "//table[contains(@class,'hprt-table')]//tbody/tr[.//*[contains(@class,'hprt-price-block')] and not(.//*[contains(@class,'occupancy') and contains(.,'Máximo de personas: 1')])]",
+  "item_selector_type": "xpath",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "tipo_habitacion",
+      "selector": ".hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacidad",
+      "selector": ".//*[contains(@class,'occupancy') and (contains(.,'Máximo de personas:') or contains(.,'Capacidad:'))]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:|Capacidad:)\\s*(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "precio_total",
+      "selector": ".hprt-price-block .bui-price-display__value",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "€\\s*([\\d.,]+)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "desayuno",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Desayuno incluido)",
+      "value_map": {
+        "Desayuno incluido": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "cancelacion_gratuita",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Cancelación gratis)",
+      "value_map": {
+        "Cancelación gratis": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "error_reason",
+      "selector": ".hprt-table-cell-conditions .__unmatched_error_reason",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": "",
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": "#bodyconstraint",
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No tenemos disponibilidad en nuestra página web para este alojamiento",
+    "url_pattern": null
+  },
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T13:55:06",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2027-08-30&checkout=2027-09-06&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2027-09-06&checkout=2027-09-13&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/saga-rental-la-latina.es.html?checkin=2027-06-21&checkout=2027-06-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/l-amp-h-la-latina.es.html?checkin=2027-06-14&checkout=2027-06-21&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/calatrava-design-i.es.html?checkin=2027-12-13&checkout=2027-12-20&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno": 1.0,
+      "cancelacion_gratuita": 1.0,
+      "error_reason": 0.0
+    },
+    "fill_rate_unseen": {
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno": 1.0,
+      "cancelacion_gratuita": 1.0,
+      "error_reason": 0.0
+    }
+  }
+}

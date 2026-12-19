@@ -1,0 +1,101 @@
+{
+  "recipe_id": "webscraper_static_laptop_detail_numeric",
+  "domain": "webscraper.io",
+  "description": "Fichas de portátiles con precio decimal numérico",
+  "page_type": "detail",
+  "item_selector": null,
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "Nombre",
+      "selector": "h4.title[itemprop='name']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "Precio",
+      "selector": "span[itemprop='price']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "\\$(\\d+\\.\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "Descripción",
+      "selector": "p.description[itemprop='description']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "Reseñas",
+      "selector": "span[itemprop='reviewCount']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://webscraper\\.io/test-sites/e-commerce/static/product/(?:3[1-9]|4[0-2])$",
+  "key_fields": [
+    "Nombre"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T21:07:32",
+    "sample_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/31",
+      "https://webscraper.io/test-sites/e-commerce/static/product/32",
+      "https://webscraper.io/test-sites/e-commerce/static/product/33",
+      "https://webscraper.io/test-sites/e-commerce/static/product/34"
+    ],
+    "validation_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/35",
+      "https://webscraper.io/test-sites/e-commerce/static/product/36"
+    ],
+    "fill_rate_sample": {
+      "Nombre": 1.0,
+      "Precio": 1.0,
+      "Descripción": 1.0,
+      "Reseñas": 1.0
+    },
+    "fill_rate_unseen": {
+      "Nombre": 1.0,
+      "Precio": 1.0,
+      "Descripción": 1.0,
+      "Reseñas": 1.0
+    }
+  }
+}

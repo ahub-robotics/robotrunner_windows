@@ -1,0 +1,746 @@
+{
+ "objective": "Procesar los seis hoteles de la hoja Datos en una copia de la plantilla dentro de outputs/booking/, consultar la ficha sin fechas y las 52 semanas completas a partir del próximo lunes, resolver semanas vacías con consultas nocturnas, calcular tarifas y medias mensuales, registrar el Status por hotel, guardar un único Excel final y enviar únicamente el correo solicitado después de verificar el archivo.",
+ "tasks": [
+  {
+   "kind": "simple",
+   "id": "copiar_plantilla",
+   "title": "Crear la copia de trabajo",
+   "instructions": "Crear la carpeta outputs/booking/ si no existe y copiar /Users/enriquecrespodebenito/Downloads/plantilla_datos.xlsx a outputs/booking/booking_analisis.xlsx. No modificar el original. Devolver la ruta local exacta de la copia.",
+   "expected_results": "La copia de trabajo existe en outputs/booking/booking_analisis.xlsx y el original permanece intacto.",
+   "inputs": [],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "system"
+  },
+  {
+   "kind": "simple",
+   "id": "preparar_urls",
+   "title": "Preparar las URLs de fichas y consultas semanales",
+   "instructions": "{\"operations\":[{\"name\":\"origen\",\"op\":\"read_table\",\"path\":\"/Users/enriquecrespodebenito/Downloads/plantilla_datos.xlsx\",\"format\":\"xlsx\",\"sheet\":\"Datos\"},{\"name\":\"normalizado\",\"op\":\"normalize_columns\",\"from\":{\"$op\":\"origen\"},\"strip_accents\":true},{\"name\":\"semanas\",\"op\":\"date_series\",\"start\":\"today\",\"align_weekday\":\"monday\",\"align\":\"next\",\"count\":52,\"step_days\":7,\"span_days\":7,\"format\":\"%Y-%m-%d\",\"start_name\":\"checkin\",\"end_name\":\"checkout\"},{\"name\":\"combinaciones\",\"op\":\"join\",\"left\":{\"$op\":\"normalizado\"},\"right\":{\"$op\":\"semanas\"},\"how\":\"cross\"},{\"name\":\"con_parametros\",\"op\":\"compute\",\"from\":{\"$op\":\"combinaciones\"},\"column\":\"url\",\"op_type\":\"url_params\",\"columns\":[\"datos\"],\"value\":{\"checkin\":\"{checkin}\",\"checkout\":\"{checkout}\",\"group_adults\":\"2\",\"no_rooms\":\"1\",\"group_children\":\"0\",\"selected_currency\":\"EUR\"}},{\"name\":\"urls_semanales\",\"op\":\"write_table\",\"from\":{\"$op\":\"con_parametros\"},\"path\":\"outputs/booking/urls_semanales.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"datos\",\"url\",\"checkin\",\"checkout\"]},{\"name\":\"urls_ficha\",\"op\":\"select\",\"from\":{\"$op\":\"normalizado\"},\"columns\":[\"datos\"]},{\"name\":\"fichas_csv\",\"op\":\"write_table\",\"from\":{\"$op\":\"urls_ficha\"},\"path\":\"outputs/booking/urls_ficha.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"datos\"]}],\"output\":[\"urls_semanales\",\"fichas_csv\"]}",
+   "expected_results": "Dos archivos CSV de trabajo: seis URLs sin parámetros para las fichas y 312 URLs con parámetros semanales, fechas desde el próximo lunes calculadas al ejecutar, contexto de URL y fechas.",
+   "inputs": [],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "urls_semanales",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "fichas_csv",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "transform"
+  },
+  {
+   "kind": "simple",
+   "id": "leer_fichas",
+   "title": "Leer las seis fichas de hotel sin fechas",
+   "instructions": "Usar scraper en una sola pasada sobre el CSV de URLs de fichas, con urls_from path=archivo de entrada, field=datos y carry=['datos']; page_rows=true; concurrency=1 y pausa de 2 segundos entre páginas. Abrir cada URL tal cual, sin añadir parámetros de fechas, una vez por hotel. Extraer nombre, categoría numérica X/5 aunque el sitio la llame valoración de calidad, puntuación global y las puntuaciones numéricas de personal, instalaciones y servicios, limpieza, confort, relación calidad-precio, ubicación y wifi. La puntuación en el dossier se muestra con coma decimal; conservar precisión numérica. Devolver una fila page_status por URL, incluidas las que fallen. No iniciar sesión. Si aparece verificación/captcha, detener esta pasada e informar del bloqueo; no intentar resolverlo ni continuar. Reintentar una vez cada error técnico transitorio; acceso a precios de usuario registrado no es una razón para iniciar sesión. Columnas exactas del CSV: datos, page_status, nombre, estrellas, puntuacion_global, personal, instalaciones, limpieza, confort, relacion_calidad_precio, ubicacion, wifi.",
+   "expected_results": "CSV page_rows con una fila por tarifa/página o una fila page_status empty/error por cada URL sin datos; columnas exactas: datos, page_status, nombre, estrellas, puntuacion_global, personal, instalaciones, limpieza, confort, relacion_calidad_precio, ubicacion, wifi.",
+   "inputs": [
+    {
+     "name": "urls",
+     "source": {
+      "source": "task",
+      "key": "preparar_urls",
+      "path": "/fichas_csv/path"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "count",
+      "schema": {
+       "type": "integer",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "scraper"
+  },
+  {
+   "kind": "simple",
+   "id": "scrapear_semanas",
+   "title": "Consultar las 312 páginas semanales",
+   "instructions": "Usar scraper en una sola pasada sobre todas las URLs del CSV de entrada: urls_from path=archivo, field=url, carry=['datos','checkin','checkout']; page_rows=true; una página a la vez (concurrency=1) y pausa de 2 segundos entre consultas. Las páginas de Booking están renderizadas en navegador; no usar descarga HTTP directa. Consultar exactamente las fechas y parámetros de cada URL. Verificar las fechas visibles contra checkin y checkout antes de usar precios. Extraer por tarifa: tipo_habitacion, capacidad, precio_total, desayuno_incluido y cancelacion_gratuita, repitiendo tipo y capacidad en cada tarifa; también extraer nombre y las puntuaciones de la página cuando estén visibles, pero para la salida de puntuaciones se usará la pasada de fichas sin fecha. No confundir «Mostrar precios» con una tarifa ni con falta de disponibilidad. Un precio restringido a usuarios registrados sin sesión es una consulta no resuelta: reintentar una vez y no inferir precio. page_status debe ser exactamente ok, empty o error; empty solo si hay evidencia de que no hay disponibilidad, error si la consulta falla técnicamente incluso tras reintentar. Devolver una fila page_status empty/error por URL sin tarifas. Si aparece verificación/captcha, detener la pasada e informar del bloqueo; no intentar resolverlo ni continuar. Columnas exactas del CSV: datos, checkin, checkout, page_status, nombre, estrellas, puntuacion_global, personal, instalaciones, limpieza, confort, relacion_calidad_precio, ubicacion, wifi, tipo_habitacion, capacidad, precio_total, desayuno_incluido, cancelacion_gratuita.",
+   "expected_results": "CSV page_rows con columnas exactas: datos, checkin, checkout, page_status, nombre, estrellas, puntuacion_global, personal, instalaciones, limpieza, confort, relacion_calidad_precio, ubicacion, wifi, tipo_habitacion, capacidad, precio_total, desayuno_incluido, cancelacion_gratuita. Para cada URL sin items, conservar una fila con page_status empty o error.",
+   "inputs": [
+    {
+     "name": "urls",
+     "source": {
+      "source": "task",
+      "key": "preparar_urls",
+      "path": "/urls_semanales/path"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "count",
+      "schema": {
+       "type": "integer",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "scraper"
+  },
+  {
+   "kind": "simple",
+   "id": "preparar_urls_noches",
+   "title": "Preparar URLs nocturnas para semanas vacías",
+   "instructions": "{\"operations\":[{\"name\":\"semanales\",\"op\":\"read_table\",\"path\":{\"$input\":\"semanas\"},\"format\":\"csv\"},{\"name\":\"vacias\",\"op\":\"filter\",\"from\":{\"$op\":\"semanales\"},\"where\":[{\"column\":\"page_status\",\"op\":\"eq\",\"value\":\"empty\"}]},{\"name\":\"noches\",\"op\":\"date_series\",\"from\":{\"$op\":\"vacias\"},\"start_column\":\"checkin\",\"count\":7,\"step_days\":1,\"span_days\":1,\"format\":\"%Y-%m-%d\",\"start_name\":\"noche_checkin\",\"end_name\":\"noche_checkout\"},{\"name\":\"url_dia\",\"op\":\"compute\",\"from\":{\"$op\":\"noches\"},\"column\":\"url\",\"op_type\":\"url_params\",\"columns\":[\"datos\"],\"value\":{\"checkin\":\"{noche_checkin}\",\"checkout\":\"{noche_checkout}\",\"group_adults\":\"2\",\"no_rooms\":\"1\",\"group_children\":\"0\",\"selected_currency\":\"EUR\"}},{\"name\":\"dias_csv\",\"op\":\"write_table\",\"from\":{\"$op\":\"url_dia\"},\"path\":\"outputs/booking/urls_noches.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"datos\",\"checkin\",\"checkout\",\"noche_checkin\",\"noche_checkout\",\"url\"]}],\"output\":[\"dias_csv\"]}",
+   "expected_results": "CSV con siete consultas nocturnas por cada semana que tenga page_status=empty; ningún día de semanas semanales exitosas se incluye.",
+   "inputs": [
+    {
+     "name": "semanas",
+     "source": {
+      "source": "task",
+      "key": "scrapear_semanas",
+      "path": "/path"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "dias_csv",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "format",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "bytes",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "sha256",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "columns",
+         "schema": {
+          "type": "array",
+          "properties": [],
+          "items": {
+           "type": "string",
+           "properties": [],
+           "items": null,
+           "nullable": false
+          },
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "transform"
+  },
+  {
+   "kind": "simple",
+   "id": "scrapear_noches",
+   "title": "Consultar por noche las semanas sin disponibilidad",
+   "instructions": "Usar scraper en una sola pasada sobre el CSV de consultas nocturnas, urls_from path=archivo, field=url, carry=['datos','checkin','checkout','noche_checkin','noche_checkout']; page_rows=true; concurrency=1 y pausa de 2 segundos entre páginas. Si el CSV no contiene filas, devolver un CSV válido sin filas de resultados y count=0. Consultar una noche por URL, verificar las fechas visibles y extraer las mismas columnas de tarifa que en la pasada semanal. No iniciar sesión; reintentar una vez los errores técnicos transitorios. Diferenciar page_status empty de error, conservar una fila por URL vacía o fallida y detenerse e informar si aparece verificación/captcha. Columnas exactas del CSV: datos, checkin, checkout, noche_checkin, noche_checkout, page_status, nombre, tipo_habitacion, capacidad, precio_total, desayuno_incluido, cancelacion_gratuita.",
+   "expected_results": "CSV page_rows con contexto de hotel, semana y noche, y columnas exactas: datos, checkin, checkout, noche_checkin, noche_checkout, page_status, nombre, tipo_habitacion, capacidad, precio_total, desayuno_incluido, cancelacion_gratuita.",
+   "inputs": [
+    {
+     "name": "urls",
+     "source": {
+      "source": "task",
+      "key": "preparar_urls_noches",
+      "path": "/dias_csv/path"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "count",
+      "schema": {
+       "type": "integer",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "scraper"
+  },
+  {
+   "kind": "simple",
+   "id": "consolidar_datos",
+   "title": "Preparar las tablas finales y cálculos",
+   "instructions": "{\"operations\":[{\"name\":\"fichas\",\"op\":\"read_table\",\"path\":{\"$input\":\"fichas\"},\"format\":\"csv\"},{\"name\":\"semanas\",\"op\":\"read_table\",\"path\":{\"$input\":\"semanas\"},\"format\":\"csv\"},{\"name\":\"noches\",\"op\":\"read_table\",\"path\":{\"$input\":\"noches\"},\"format\":\"csv\"},{\"name\":\"semanas_normalizadas\",\"op\":\"cast\",\"from\":{\"$op\":\"semanas\"},\"columns\":{\"capacidad\":\"int\",\"precio_total\":\"decimal\",\"estrellas\":\"decimal\",\"puntuacion_global\":\"decimal\",\"personal\":\"decimal\",\"instalaciones\":\"decimal\",\"limpieza\":\"decimal\",\"confort\":\"decimal\",\"relacion_calidad_precio\":\"decimal\",\"ubicacion\":\"decimal\",\"wifi\":\"decimal\"},\"decimal_separator\":\",\",\"group_separator\":\".\",\"currency_symbols\":[\"€\"],\"date_formats\":[\"%Y-%m-%d\"]},{\"name\":\"noches_normalizadas\",\"op\":\"cast\",\"from\":{\"$op\":\"noches\"},\"columns\":{\"capacidad\":\"int\",\"precio_total\":\"decimal\"},\"decimal_separator\":\",\",\"group_separator\":\".\",\"currency_symbols\":[\"€\"],\"date_formats\":[\"%Y-%m-%d\"]},{\"name\":\"tarifas_semana\",\"op\":\"filter\",\"from\":{\"$op\":\"semanas_normalizadas\"},\"where\":[{\"column\":\"page_status\",\"op\":\"eq\",\"value\":\"ok\"},{\"column\":\"precio_total\",\"op\":\"not_null\"}]},{\"name\":\"tarifa_noche_grupo\",\"op\":\"group\",\"from\":{\"$op\":\"noches_normalizadas\"},\"by\":[\"datos\",\"checkin\",\"checkout\",\"tipo_habitacion\",\"capacidad\",\"desayuno_incluido\",\"cancelacion_gratuita\"],\"aggregations\":{\"noches_disponibles\":{\"column\":\"precio_total\",\"func\":\"count\"},\"precio_medio_noche\":{\"column\":\"precio_total\",\"func\":\"mean\"}}},{\"name\":\"noches_minimas\",\"op\":\"filter\",\"from\":{\"$op\":\"tarifa_noche_grupo\"},\"where\":[{\"column\":\"noches_disponibles\",\"op\":\"ge\",\"value\":5}]},{\"name\":\"semana_desde_noches\",\"op\":\"compute\",\"from\":{\"$op\":\"noches_minimas\"},\"column\":\"precio_total\",\"op_type\":\"multiply\",\"columns\":[\"precio_medio_noche\"],\"value\":7},{\"name\":\"noche_desde_semana\",\"op\":\"compute\",\"from\":{\"$op\":\"tarifas_semana\"},\"column\":\"precio_noche\",\"op_type\":\"divide\",\"columns\":[\"precio_total\"],\"value\":7},{\"name\":\"noche_desde_media\",\"op\":\"compute\",\"from\":{\"$op\":\"semana_desde_noches\"},\"column\":\"precio_noche\",\"op_type\":\"divide\",\"columns\":[\"precio_total\"],\"value\":7},{\"name\":\"tarifas_validas\",\"op\":\"concat\",\"tables\":[{\"$op\":\"noche_desde_semana\"},{\"$op\":\"noche_desde_media\"}],\"strict\":false},{\"name\":\"mes\",\"op\":\"compute\",\"from\":{\"$op\":\"tarifas_validas\"},\"column\":\"mes\",\"op_type\":\"date_format\",\"columns\":[\"checkin\"],\"value\":\"%Y-%m\"},{\"name\":\"mensual\",\"op\":\"group\",\"from\":{\"$op\":\"mes\"},\"by\":[\"datos\",\"nombre\",\"mes\",\"tipo_habitacion\"],\"aggregations\":{\"precio_medio_noche\":{\"column\":\"precio_noche\",\"func\":\"mean\"}}},{\"name\":\"tarifas_csv\",\"op\":\"write_table\",\"from\":{\"$op\":\"tarifas_validas\"},\"path\":\"outputs/booking/tarifas_finales.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"datos\",\"nombre\",\"checkin\",\"checkout\",\"tipo_habitacion\",\"capacidad\",\"precio_total\",\"precio_noche\",\"desayuno_incluido\",\"cancelacion_gratuita\",\"origen_precio\"]},{\"name\":\"mensual_csv\",\"op\":\"write_table\",\"from\":{\"$op\":\"mensual\"},\"path\":\"outputs/booking/consolidado.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"nombre\",\"mes\",\"tipo_habitacion\",\"precio_medio_noche\"]},{\"name\":\"puntuaciones_csv\",\"op\":\"write_table\",\"from\":{\"$op\":\"fichas\"},\"path\":\"outputs/booking/puntuaciones.csv\",\"format\":\"csv\",\"overwrite\":true,\"columns\":[\"nombre\",\"datos\",\"estrellas\",\"puntuacion_global\",\"personal\",\"instalaciones\",\"limpieza\",\"confort\",\"relacion_calidad_precio\",\"ubicacion\",\"wifi\"]},{\"name\":\"estado_fuentes\",\"op\":\"concat\",\"tables\":[{\"$op\":\"fichas\"},{\"$op\":\"semanas\"},{\"$op\":\"noches\"}],\"strict\":false},{\"name\":\"reloj\",\"tool\":\"system_get_clock\",\"arguments\":{}},{\"name\":\"estados_por_hotel\",\"op\":\"group\",\"from\":{\"$op\":\"estado_fuentes\"},\"by\":[\"datos\",\"page_status\"],\"aggregations\":{\"consultas\":{\"column\":\"page_status\",\"func\":\"count\"}}}],\"output\":[\"tarifas_csv\",\"mensual_csv\",\"puntuaciones_csv\",\"estados_por_hotel\",\"reloj\"]}",
+   "expected_results": "CSV de tarifas semanales y resueltas por noches, CSV mensual por hotel y tipo, CSV de puntuaciones y resumen estructurado de estados para cada hotel, conservando evidencia empty/error y fechas de ejecución.",
+   "inputs": [
+    {
+     "name": "fichas",
+     "source": {
+      "source": "task",
+      "key": "leer_fichas",
+      "path": "/path"
+     }
+    },
+    {
+     "name": "semanas",
+     "source": {
+      "source": "task",
+      "key": "scrapear_semanas",
+      "path": "/path"
+     }
+    },
+    {
+     "name": "noches",
+     "source": {
+      "source": "task",
+      "key": "scrapear_noches",
+      "path": "/path"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "tarifas_csv",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "mensual_csv",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "puntuaciones_csv",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "path",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        },
+        {
+         "name": "count",
+         "schema": {
+          "type": "integer",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "estados_por_hotel",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "records",
+         "schema": {
+          "type": "array",
+          "properties": [],
+          "items": {
+           "type": "object",
+           "properties": [
+            {
+             "name": "datos",
+             "schema": {
+              "type": "string",
+              "properties": [],
+              "items": null,
+              "nullable": false
+             }
+            },
+            {
+             "name": "page_status",
+             "schema": {
+              "type": "string",
+              "properties": [],
+              "items": null,
+              "nullable": false
+             }
+            },
+            {
+             "name": "consultas",
+             "schema": {
+              "type": "integer",
+              "properties": [],
+              "items": null,
+              "nullable": false
+             }
+            }
+           ],
+           "items": null,
+           "nullable": false
+          },
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "reloj",
+      "schema": {
+       "type": "object",
+       "properties": [
+        {
+         "name": "date",
+         "schema": {
+          "type": "string",
+          "properties": [],
+          "items": null,
+          "nullable": false
+         }
+        }
+       ],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "transform"
+  },
+  {
+   "kind": "simple",
+   "id": "crear_consolidado_y_verificar",
+   "title": "Actualizar la copia y guardar el Excel final",
+   "instructions": "Abrir únicamente la copia indicada por ruta_libro, no el archivo original. Mantener la hoja Datos y sus encabezados exactos Datos y Status; actualizar solo las celdas de Status que correspondan a cada URL usando los estados del input, sin añadir columnas ni cambiar Datos. Importar tarifas desde tarifas_csv y crear una hoja por cada nombre de hotel de la columna nombre; truncar los nombres de hoja a 31 caracteres y asegurar unicidad, conservando el nombre completo en los datos. Crear también las hojas Consolidado desde consolidado_csv y Puntuaciones desde puntuaciones_csv. En las hojas de hoteles conservar solo semana_desde, semana_hasta, tipo_habitacion, capacidad, precio_total, precio_noche, desayuno, cancelacion_gratuita y origen_precio; insertar una fila con tipo_habitacion vacío y origen_precio=\"sin disponibilidad\" para cada intervalo sin ninguna tarifa válida, sin filas por noche. Los valores numéricos deben quedar como números en Excel. Guardar el libro en la misma ruta de la copia y comprobar la existencia de las hojas Datos, las seis hojas de hotel, Consolidado y Puntuaciones, la conservación de los dos encabezados originales, y que el archivo final está guardado antes de devolverlo. No realizar cálculos ni agrupaciones en Excel: escribir los datos ya procesados de las entradas.",
+   "expected_results": "El único Excel final está guardado en outputs/booking/booking_analisis.xlsx, con Status actualizado solo en su columna, las hojas pedidas y evidencia de verificación estructural.",
+   "inputs": [
+    {
+     "name": "ruta_libro",
+     "source": {
+      "source": "task",
+      "key": "copiar_plantilla",
+      "path": "/path"
+     }
+    },
+    {
+     "name": "tarifas_csv",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/tarifas_csv/path"
+     }
+    },
+    {
+     "name": "consolidado_csv",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/mensual_csv/path"
+     }
+    },
+    {
+     "name": "puntuaciones_csv",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/puntuaciones_csv/path"
+     }
+    },
+    {
+     "name": "estados",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/estados_por_hotel/records"
+     }
+    },
+    {
+     "name": "fecha",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/reloj/date"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "sheets",
+      "schema": {
+       "type": "array",
+       "properties": [],
+       "items": {
+        "type": "string",
+        "properties": [],
+        "items": null,
+        "nullable": false
+       },
+       "nullable": false
+      }
+     },
+     {
+      "name": "verified",
+      "schema": {
+       "type": "boolean",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "fecha",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "excel"
+  },
+  {
+   "kind": "simple",
+   "id": "enviar_correo_final",
+   "title": "Enviar el único correo de entrega",
+   "instructions": "Enviar exactamente un correo a e.crespo@automatehub.es, con el archivo final recibido como único adjunto. Asunto: \"Análisis de precios Booking - \" seguido de la fecha recibida. En el cuerpo, en pocas líneas, incluir los seis hoteles y el Status correspondiente de la entrada estados, indicar que se consultaron 52 semanas por hotel y el nombre del archivo adjunto booking_analisis.xlsx. No enviar a otras direcciones, no enviar otros correos y no repetir un envío incierto; comprobar el resultado del envío.",
+   "expected_results": "Un único correo enviado al destinatario indicado, con asunto fechado, resumen de hoteles y Status, 52 semanas y el Excel final adjunto.",
+   "inputs": [
+    {
+     "name": "archivo",
+     "source": {
+      "source": "task",
+      "key": "crear_consolidado_y_verificar",
+      "path": "/path"
+     }
+    },
+    {
+     "name": "estados",
+     "source": {
+      "source": "task",
+      "key": "consolidar_datos",
+      "path": "/estados_por_hotel/records"
+     }
+    },
+    {
+     "name": "fecha",
+     "source": {
+      "source": "task",
+      "key": "crear_consolidado_y_verificar",
+      "path": "/fecha"
+     }
+    }
+   ],
+   "output_type": "object",
+   "output_schema": {
+    "type": "object",
+    "properties": [
+     {
+      "name": "sent",
+      "schema": {
+       "type": "boolean",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "recipient",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "subject",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     },
+     {
+      "name": "attachment_path",
+      "schema": {
+       "type": "string",
+       "properties": [],
+       "items": null,
+       "nullable": false
+      }
+     }
+    ],
+    "items": null,
+    "nullable": false
+   },
+   "agent": "mail"
+  }
+ ],
+ "responsibilities": [
+  {
+   "id": "preparacion",
+   "objective": "Crear la copia protegida de la plantilla y las URLs de ejecución.",
+   "task_ids": [
+    "copiar_plantilla",
+    "preparar_urls"
+   ],
+   "children": []
+  },
+  {
+   "id": "lecturas",
+   "objective": "Leer las fichas y consultar las semanas y las noches de respaldo con scraper, sin iniciar sesión y con pausas.",
+   "task_ids": [
+    "leer_fichas",
+    "scrapear_semanas",
+    "preparar_urls_noches",
+    "scrapear_noches"
+   ],
+   "children": []
+  },
+  {
+   "id": "salida_y_entrega",
+   "objective": "Preparar tablas y cálculos, guardar/verificar el único Excel y enviar el correo solicitado.",
+   "task_ids": [
+    "consolidar_datos",
+    "crear_consolidado_y_verificar",
+    "enviar_correo_final"
+   ],
+   "children": []
+  }
+ ],
+ "blockers": []
+}

@@ -1,0 +1,145 @@
+{
+  "recipe_id": "booking_semanas_tarifas_csv_20261218",
+  "domain": "booking.com",
+  "description": "",
+  "page_type": "list",
+  "item_selector": "#hprt-table tbody tr.js-rt-block-row:not(.bui-u-hidden)",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "room_type",
+      "selector": ".hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacity",
+      "selector": ".hprt-block",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:\\s*|Capacidad:\\s*de\\s*\\d+\\s*a\\s*)(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "price_total",
+      "selector": ".//*[normalize-space(text())='Total']/parent::*/following-sibling::*[1] | .//*[contains(@class,'bui-price-display__value')][not(ancestor::*[contains(@class,'hprt-price-block')]//*[normalize-space(text())='Total'])]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "([\\d.]+(?:,\\d{1,2})?)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "breakfast",
+      "selector": "[data-fltrs]",
+      "selector_type": "css",
+      "attribute": "data-fltrs",
+      "many": false,
+      "join": null,
+      "regex": "\"breakfast_included\"\\s*:\\s*(1)",
+      "value_map": {
+        "1": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "free_cancel",
+      "selector": ".hprt-block",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Cancelación gratis)",
+      "value_map": {
+        "Cancelación gratis": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "error_reason",
+      "selector": ".nonexistent-error-reason",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": "",
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No disponible en nuestra web para tus fechas",
+    "url_pattern": null
+  },
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T10:22:28",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-05-10&checkout=2027-05-17&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2027-12-13&checkout=2027-12-20&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast": 1.0,
+      "free_cancel": 1.0,
+      "error_reason": 0.0
+    },
+    "fill_rate_unseen": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast": 1.0,
+      "free_cancel": 1.0,
+      "error_reason": 0.0
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "recipe_id": "quotes_all_pages",
+  "domain": "quotes.toscrape.com",
+  "description": "Todas las citas y autores del listado de Quotes to Scrape, recorriendo la paginación completa.",
+  "page_type": "list",
+  "item_selector": ".quote",
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "texto",
+      "selector": ".text",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "autor",
+      "selector": ".author",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": {
+    "next_selector": "li.next a",
+    "next_selector_type": "css",
+    "url_template": null,
+    "start": 1,
+    "end": null,
+    "max_pages": 10
+  },
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://quotes\\.toscrape\\.com/page/\\d+/?$",
+  "key_fields": [
+    "texto",
+    "autor"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T10:36:21",
+    "sample_urls": [
+      "https://quotes.toscrape.com/page/1/",
+      "https://quotes.toscrape.com/page/2/",
+      "https://quotes.toscrape.com/page/10/"
+    ],
+    "validation_urls": [
+      "https://quotes.toscrape.com/page/3/"
+    ],
+    "fill_rate_sample": {
+      "texto": 1.0,
+      "autor": 1.0
+    },
+    "fill_rate_unseen": {
+      "texto": 1.0,
+      "autor": 1.0
+    }
+  }
+}

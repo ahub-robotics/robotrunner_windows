@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPA Agent · estudio</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/robots" aria-label="Inicio">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3f6ad8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9 16h6M2 12v3M22 12v3"/></svg>
+    <span>RPA Agent</span><small>estudio local</small>
+  </a>
+  <div class="top-right">
+    <span id="engine-pill" class="pill">Conectando…</span>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Menú principal">
+    <div class="sec">PROCESOS IA</div>
+    <a class="nav" data-nav="robots" href="#/robots"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 13h.01M15 13h.01"/></svg>Mis robots</a>
+    <a class="nav" data-nav="new" href="#/new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Crear robot</a>
+    <a class="nav" data-nav="validations" href="#/validations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Validaciones <span id="val-badge" class="badge" hidden>0</span></a>
+    <a class="nav" data-nav="recipes" href="#/recipes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M8 7h8M8 11h6"/></svg>Recetas</a>
+    <div class="sec">AJUSTES</div>
+    <a class="nav" data-nav="connections" href="#/connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Conexiones</a>
+  </nav>
+  <main id="view" class="main" tabindex="-1"></main>
+</div>
+<div id="drawer" class="drawer" hidden></div>
+<div id="viewer" class="viewer" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="/static/flow.js"></script>
+<script src="/static/phases.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

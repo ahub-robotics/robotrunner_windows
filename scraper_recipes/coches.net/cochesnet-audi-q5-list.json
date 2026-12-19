@@ -1,0 +1,144 @@
+{
+  "recipe_id": "cochesnet-audi-q5-list",
+  "domain": "coches.net",
+  "description": "Anuncios Audi Q5 de segunda mano; datos estructurados del listado",
+  "page_type": "list",
+  "item_selector": "loaderData.0-100.initialResults.items[*]",
+  "item_selector_type": "json",
+  "json_blob": "__staticRouterHydrationData",
+  "fields": [
+    {
+      "name": "title",
+      "selector": "title",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "price_euros",
+      "selector": "price",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "year",
+      "selector": "year",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "kilometers",
+      "selector": "km",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "fuel",
+      "selector": "fuelType",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "province",
+      "selector": "location.mainProvince",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "url",
+      "selector": "url",
+      "selector_type": "json",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "url",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": true,
+    "max_scrolls": 40
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "url"
+  ],
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-09T05:12:25",
+    "sample_urls": [
+      "https://www.coches.net/audi/q5/segunda-mano/",
+      "https://www.coches.net/audi/q5/segunda-mano/?pg=2",
+      "https://www.coches.net/audi/q5/segunda-mano/?pg=3"
+    ],
+    "validation_urls": [
+      "https://www.coches.net/audi/q5/segunda-mano/?pg=4"
+    ],
+    "fill_rate_sample": {
+      "title": 1.0,
+      "price_euros": 1.0,
+      "year": 1.0,
+      "kilometers": 1.0,
+      "fuel": 1.0,
+      "province": 1.0,
+      "url": 1.0
+    },
+    "fill_rate_unseen": {
+      "title": 1.0,
+      "price_euros": 1.0,
+      "year": 1.0,
+      "kilometers": 1.0,
+      "fuel": 1.0,
+      "province": 1.0,
+      "url": 1.0
+    }
+  }
+}

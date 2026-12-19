@@ -1,0 +1,114 @@
+{
+  "recipe_id": "webscraper_laptop_detail_contract",
+  "domain": "webscraper.io",
+  "description": "Ficha de portátil; campos contractuales y URL canónica absoluta.",
+  "page_type": "detail",
+  "item_selector": null,
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "name",
+      "selector": "h4[itemprop='name']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "price",
+      "selector": "span[itemprop='price']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "description",
+      "selector": "p[itemprop='description']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "review_count",
+      "selector": "span[itemprop='reviewCount']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "url",
+      "selector": "link[rel='canonical']",
+      "selector_type": "css",
+      "attribute": "href",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "url",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://webscraper\\.io/test-sites/e-commerce/static/product/(?:3[1-9]|4[0-2])$",
+  "key_fields": [],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-09T06:47:52",
+    "sample_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/31",
+      "https://webscraper.io/test-sites/e-commerce/static/product/32",
+      "https://webscraper.io/test-sites/e-commerce/static/product/33",
+      "https://webscraper.io/test-sites/e-commerce/static/product/34"
+    ],
+    "validation_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/35",
+      "https://webscraper.io/test-sites/e-commerce/static/product/36"
+    ],
+    "fill_rate_sample": {
+      "name": 1.0,
+      "price": 1.0,
+      "description": 1.0,
+      "review_count": 1.0,
+      "url": 1.0
+    },
+    "fill_rate_unseen": {
+      "name": 1.0,
+      "price": 1.0,
+      "description": 1.0,
+      "review_count": 1.0,
+      "url": 1.0
+    }
+  }
+}

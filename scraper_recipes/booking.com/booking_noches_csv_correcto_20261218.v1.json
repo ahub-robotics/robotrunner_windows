@@ -1,0 +1,145 @@
+{
+  "recipe_id": "booking_noches_csv_correcto_20261218",
+  "domain": "booking.com",
+  "description": "Una tarifa por fila en noches, capacidad de cada plan, total exacto, mínimo de noches sin tarifa es empty; navegador serial 2 s.",
+  "page_type": "list",
+  "item_selector": "#hprt-table tr[data-block-id]",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "nombre",
+      "selector": "ancestor::body//*[@id='hp_hotel_name']",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "tipo_habitacion",
+      "selector": "a.hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacidad",
+      "selector": ".",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:|Capacidad:)\\s*(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "precio_total",
+      "selector": "td.hprt-table-cell-price",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Total|Precio(?! original| actual))\\s*€\\s*([\\d.,]+)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "desayuno_incluido",
+      "selector": "td.hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Desayuno incluido)",
+      "value_map": {
+        "Desayuno incluido": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "cancelacion_gratuita",
+      "selector": "td.hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Cancelación gratis)",
+      "value_map": {
+        "Cancelación gratis": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": "#bodyconstraint",
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": "#no_availability_msg",
+    "selector_type": "css",
+    "text": null,
+    "url_pattern": null
+  },
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T13:09:22",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-01-18&checkout=2027-01-19&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2027-05-03&checkout=2027-05-04&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2026-12-22&checkout=2026-12-23&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/calatrava-design-i.es.html?checkin=2027-01-24&checkout=2027-01-25&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "nombre": 1.0,
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno_incluido": 1.0,
+      "cancelacion_gratuita": 1.0
+    },
+    "fill_rate_unseen": {
+      "nombre": 1.0,
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno_incluido": 1.0,
+      "cancelacion_gratuita": 1.0
+    }
+  }
+}

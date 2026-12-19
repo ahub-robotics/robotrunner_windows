@@ -1,0 +1,107 @@
+{
+  "recipe_id": "hockey_forms_search",
+  "domain": "scrapethissite.com",
+  "description": "NHL teams filtrados por q; paginación por page_num conservando la búsqueda. Extrae equipo, año, victorias y derrotas.",
+  "page_type": "list",
+  "item_selector": "tr.team",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "equipo",
+      "selector": "td.name",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "año",
+      "selector": "td.year",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "victorias",
+      "selector": "td.wins",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "derrotas",
+      "selector": "td.losses",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": {
+    "next_selector": null,
+    "next_selector_type": "css",
+    "url_template": null,
+    "page_param": "page_num",
+    "start": 1,
+    "end": null,
+    "max_pages": 500
+  },
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://www\\.scrapethissite\\.com/pages/forms/.*q=New(%20|\\+)York.*$",
+  "key_fields": [
+    "equipo",
+    "año"
+  ],
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-09T20:48:05",
+    "sample_urls": [
+      "https://www.scrapethissite.com/pages/forms/?q=New+York",
+      "https://www.scrapethissite.com/pages/forms/?page_num=2&q=New+York"
+    ],
+    "validation_urls": [
+      "https://www.scrapethissite.com/pages/forms/?q=New%20York"
+    ],
+    "fill_rate_sample": {
+      "equipo": 1.0,
+      "año": 1.0,
+      "victorias": 1.0,
+      "derrotas": 1.0
+    },
+    "fill_rate_unseen": {
+      "equipo": 1.0,
+      "año": 1.0,
+      "victorias": 1.0,
+      "derrotas": 1.0
+    }
+  }
+}

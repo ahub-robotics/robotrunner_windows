@@ -1,0 +1,99 @@
+{
+  "recipe_id": "webscraper_static_laptop_detail_literal",
+  "domain": "webscraper.io",
+  "description": "Ficha individual de portátil, precio como texto mostrado con símbolo $",
+  "page_type": "detail",
+  "item_selector": null,
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "nombre",
+      "selector": "h4.title[itemprop='name']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "precio",
+      "selector": "h4.price[itemprop='offers'] [itemprop='price']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "descripcion",
+      "selector": "p.description[itemprop='description']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "numero_reseñas",
+      "selector": ".ratings [itemprop='reviewCount']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://webscraper\\.io/test-sites/e-commerce/static/product/\\d+$",
+  "key_fields": [
+    "nombre"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T11:41:34",
+    "sample_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/31",
+      "https://webscraper.io/test-sites/e-commerce/static/product/36",
+      "https://webscraper.io/test-sites/e-commerce/static/product/42"
+    ],
+    "validation_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/product/33",
+      "https://webscraper.io/test-sites/e-commerce/static/product/39"
+    ],
+    "fill_rate_sample": {
+      "nombre": 1.0,
+      "precio": 1.0,
+      "descripcion": 1.0,
+      "numero_reseñas": 1.0
+    },
+    "fill_rate_unseen": {
+      "nombre": 1.0,
+      "precio": 1.0,
+      "descripcion": 1.0,
+      "numero_reseñas": 1.0
+    }
+  }
+}

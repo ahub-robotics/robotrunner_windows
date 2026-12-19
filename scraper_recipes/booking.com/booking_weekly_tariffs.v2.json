@@ -1,0 +1,183 @@
+{
+  "recipe_id": "booking_weekly_tariffs",
+  "domain": "booking.com",
+  "description": "Weekly room tariffs from Booking hotel-detail pages rendered in browser, preserving supplied query context.",
+  "page_type": "list",
+  "item_selector": "tr[data-block-id]",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "room_type",
+      "selector": ".hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacity",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:\\s*\\d+|Capacidad:\\s*de\\s*\\d+\\s*a\\s*\\d+\\s*personas)",
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "price_total",
+      "selector": ".hprt-price-block",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Total\\s*€\\s*([\\d.,]+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "breakfast_included",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Desayuno incluido|Desayuno fabuloso por",
+      "value_map": {
+        "Desayuno incluido": true,
+        "Desayuno fabuloso por": false
+      },
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "fill_down": false
+    },
+    {
+      "name": "free_cancellation",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Cancelación gratis",
+      "value_map": {
+        "Cancelación gratis": true
+      },
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "fill_down": false
+    },
+    {
+      "name": "hotel_name",
+      "selector": "//h1",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating",
+      "selector": "//*[@data-testid='review-score-component']",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "^([\\d,]+)",
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "category_stars",
+      "selector": "//*[@data-testid='quality-rating']",
+      "selector_type": "xpath",
+      "attribute": "aria-label",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "room_type",
+    "capacity",
+    "price_total",
+    "breakfast_included",
+    "free_cancellation"
+  ],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No tenemos disponibilidad en nuestra página web para este alojamiento",
+    "url_pattern": null
+  },
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-15T11:56:26",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2026-12-28&checkout=2027-01-04&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/saga-rental-la-latina.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast_included": 1.0,
+      "free_cancellation": 1.0,
+      "hotel_name": 1.0,
+      "rating": 1.0,
+      "category_stars": 1.0
+    },
+    "fill_rate_unseen": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast_included": 1.0,
+      "free_cancellation": 1.0,
+      "hotel_name": 1.0,
+      "rating": 1.0,
+      "category_stars": 1.0
+    }
+  }
+}

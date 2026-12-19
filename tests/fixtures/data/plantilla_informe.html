@@ -1,0 +1,9 @@
+<html><head><meta charset="utf-8"><style>
+@page { size: a4; margin: 2cm; } body { font-family: Helvetica; font-size: 10pt; }
+th { background-color: #ddd; text-align: left; } td, th { border: 0.5pt solid #999; padding: 3pt; }
+</style></head><body>
+<h1>Informe de ventas — {{ periodo }}</h1>
+<p>Para {{ destinatario }}.</p>
+<table><tr><th>Cliente</th><th>Pedidos</th><th>Total (€)</th></tr>
+{% for f in filas %}<tr><td>{{ f.nombre }}</td><td>{{ f.pedidos }}</td><td>{{ f.total | num }}</td></tr>{% endfor %}
+</table><p><b>Total facturado: {{ total | num }} €</b></p></body></html>

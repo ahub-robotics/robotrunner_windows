@@ -1,0 +1,146 @@
+{
+  "recipe_id": "booking_weekly_6_flat_verified",
+  "domain": "booking.com",
+  "description": "Tarifas semanales separadas por plan, sin disponibilidad explícita y navegador secuencial 2s.",
+  "page_type": "list",
+  "item_selector": "#hprt-table tr[data-block-id]",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "page_error",
+      "selector": "td.hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Este alojamiento exige una estancia mínima[^.]*|Error al cargar[^.]*)",
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": "",
+      "fill_down": false
+    },
+    {
+      "name": "tipo_habitacion",
+      "selector": "th .hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacidad",
+      "selector": "(.//td[contains(@class,'hprt-table-cell-occupancy')]//*[contains(@class,'c-occupancy-icons') and not(contains(@class,'__'))] | .//td[contains(@class,'hprt-table-cell-conditions')]//*[contains(@class,'c-occupancy-icons') and not(contains(@class,'__'))] | ./th)[last()]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:|Capacidad:\\s*(?:de \\d+ a )?)\\s*(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "precio_total",
+      "selector": "td.hprt-table-cell-price .bui-price-display__value",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "([\\d.,]+)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "desayuno_incluido",
+      "selector": "td.hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Desayuno incluido)",
+      "value_map": {
+        "Desayuno incluido": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "cancelacion_gratuita",
+      "selector": "td.hprt-table-cell-conditions [data-testid='cancellation-policy']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Cancelación gratis)",
+      "value_map": {
+        "Cancelación gratis": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": "#bodyconstraint",
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No tenemos disponibilidad en nuestra página web para este alojamiento",
+    "url_pattern": null
+  },
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T11:24:17",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/calatrava-design-i.es.html?checkin=2027-12-13&checkout=2027-12-20&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-01-18&checkout=2027-01-25&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/saga-rental-la-latina.es.html?checkin=2026-12-21&checkout=2026-12-28&group_adults=2&no_rooms=1&group_children=0&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "page_error": 0.0,
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno_incluido": 1.0,
+      "cancelacion_gratuita": 1.0
+    },
+    "fill_rate_unseen": {
+      "page_error": 0.0,
+      "tipo_habitacion": 1.0,
+      "capacidad": 1.0,
+      "precio_total": 1.0,
+      "desayuno_incluido": 1.0,
+      "cancelacion_gratuita": 1.0
+    }
+  }
+}

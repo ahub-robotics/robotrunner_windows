@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "key": "12110adb229db644b4fd",
+  "request": "Ve a https://the-internet.herokuapp.com/dropdown y selecciona 'Option 2'. Después ve a https://the-internet.herokuapp.com/checkboxes y deja marcadas las dos casillas. Comprueba en la página el estado final de ambas páginas y devuélvelo.",
+  "plan": {
+    "objective": "En https://the-internet.herokuapp.com/dropdown, seleccionar “Option 2” y verificarlo en la página. Después, en https://the-internet.herokuapp.com/checkboxes, dejar marcadas ambas casillas y verificar en la página los estados finales; devolver las observaciones de ambas páginas.",
+    "tasks": [
+      {
+        "kind": "simple",
+        "id": "actualizar_y_verificar_paginas",
+        "title": "Seleccionar la opción y dejar ambas casillas marcadas",
+        "instructions": "En la página https://the-internet.herokuapp.com/dropdown, seleccionar “Option 2” en el select nativo #dropdown. Verificar en la página que el valor seleccionado es Option 2 antes de navegar fuera; no recargar. Después abrir https://the-internet.herokuapp.com/checkboxes y observar los estados actuales de los dos controles nativos, identificados por form > input:nth-of-type(1) y form > input:nth-of-type(2). Marcar la primera casilla solo si está desmarcada. No activar la segunda si ya está marcada; marcarla solo si se observa desmarcada. Verificar en la página que ambas casillas están marcadas. Devolver los estados observados de ambas páginas y sus URLs. No inferir persistencia tras recargar ni navegar; no recargar.",
+        "expected_results": "Objeto con URLs observadas, opción seleccionada verificada y estado booleano verificado de cada casilla. Éxito solo si Option 2 está seleccionada y ambas casillas aparecen marcadas en sus páginas respectivas.",
+        "inputs": [],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "dropdown_url",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "dropdown_selected",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "checkboxes_url",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "checkbox_1_checked",
+              "schema": {
+                "type": "boolean",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "checkbox_2_checked",
+              "schema": {
+                "type": "boolean",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "browser"
+      }
+    ],
+    "responsibilities": [],
+    "blockers": []
+  },
+  "created_at": "2026-12-10T12:54:39+00:00",
+  "created_by_run": "902c9d2fa3ca4a76a313ec63c9b9633e",
+  "updated_at": "2026-12-10T13:04:49+00:00",
+  "uses": 1,
+  "successes": 1,
+  "consecutive_failures": 0,
+  "retired": false,
+  "replaces": null,
+  "last_run": "1f1104568f07482a931ea542175931b9"
+}

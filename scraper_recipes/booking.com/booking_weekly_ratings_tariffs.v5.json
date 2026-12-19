@@ -1,0 +1,176 @@
+{
+  "recipe_id": "booking_weekly_ratings_tariffs",
+  "domain": "booking.com",
+  "description": "Tarifas de consultas diarias en Booking, con nombre de alojamiento, capacidad, precio por noche y políticas. Las páginas sin disponibilidad se detectan por el aviso visible.",
+  "page_type": "list",
+  "item_selector": "#hprt-table tr.js-rt-block-row:not(.js-hprt-nofit-block-row)",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "hotel_name",
+      "selector": "//h1",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "room_type",
+      "selector": "th.hprt-table-cell-roomtype .hprt-roomtype-icon-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacity",
+      "selector": "div.c-occupancy-icons",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Máximo de personas:\\s*(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "total_price",
+      "selector": "td.hprt-table-cell-price",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Total\\s*€\\s*([\\d.,]+)",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "breakfast_included",
+      "selector": "./@data-fltrs",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(breakfast_included)",
+      "value_map": {
+        "breakfast_included": true
+      },
+      "type": "boolean",
+      "required": true,
+      "default": false,
+      "fill_down": false
+    },
+    {
+      "name": "cancellation_free",
+      "selector": "./@data-fltrs",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(free_cancellation_no_prepayment)",
+      "value_map": {
+        "free_cancellation_no_prepayment": true
+      },
+      "type": "boolean",
+      "required": true,
+      "default": false,
+      "fill_down": false
+    },
+    {
+      "name": "query_kind",
+      "selector": "#not-used-query-kind",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": "daily",
+      "fill_down": false
+    },
+    {
+      "name": "reason",
+      "selector": ".bui-alert",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": ".bui-alert",
+    "selector_type": "css",
+    "text": null,
+    "url_pattern": null
+  },
+  "version": 5,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-15T21:17:32",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-01-18&checkout=2027-01-19&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/saga-rental-la-latina.es.html?checkin=2027-11-13&checkout=2027-11-14&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-06-03&checkout=2027-06-04&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "hotel_name": 1.0,
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "total_price": 1.0,
+      "breakfast_included": 1.0,
+      "cancellation_free": 1.0,
+      "query_kind": 1.0,
+      "reason": 0.0
+    },
+    "fill_rate_unseen": {
+      "hotel_name": 1.0,
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "total_price": 1.0,
+      "breakfast_included": 1.0,
+      "cancellation_free": 1.0,
+      "query_kind": 1.0,
+      "reason": 0.0
+    }
+  }
+}

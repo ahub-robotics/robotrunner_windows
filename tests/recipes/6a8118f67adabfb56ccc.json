@@ -1,0 +1,1210 @@
+{
+  "format": 1,
+  "key": "6a8118f67adabfb56ccc",
+  "request": "navega a https://rpachallengeocr.azurewebsites.net/ y completa la tarea que se indica. Obtén una prueba (captura de pantalla) de que lo has completado correctamente y guárdala en /Users/enriquecrespodebenito/Documents/RPA_AGENT/tests/outputs/plan. Indica el tiempo que te ha llevado completarla.",
+  "plan": {
+    "objective": "Completar el reto OCR de https://rpachallengeocr.azurewebsites.net/: iniciar una sola vez el intento cronometrado, procesar todas las filas del conjunto generado al pulsar START en su orden, extraer los campos de las facturas con vencimiento hasta la fecha de ejecución, crear y validar el CSV con el esquema y dialecto exactos del ejemplo, subirlo una sola vez, comprobar la pantalla CONGRATS, guardar una captura de éxito en /Users/enriquecrespodebenito/Documents/RPA_AGENT/tests/outputs/plan e informar el tiempo mostrado por el reto.",
+    "tasks": [
+      {
+        "kind": "simple",
+        "id": "preparar_recursos",
+        "title": "Preparar destinos de salida",
+        "instructions": "Asegurar que exista el directorio /Users/enriquecrespodebenito/Documents/RPA_AGENT/tests/outputs/plan, creándolo de forma recursiva si falta. Reservar dentro de él una ruta PNG única que no sobrescriba capturas existentes. Crear también un directorio temporal privado para el CSV del reto y devolver sus rutas absolutas como screenshot_path y csv_path. No abrir la web ni iniciar el reto.",
+        "expected_results": "Objeto con screenshot_path y csv_path absolutos; el directorio de captura existe y la ruta CSV está dentro de un directorio temporal preparado.",
+        "inputs": [],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "screenshot_path",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "csv_path",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "system"
+      },
+      {
+        "kind": "simple",
+        "id": "obtener_fecha",
+        "title": "Capturar la fecha de ejecución",
+        "instructions": "{\"operations\":[{\"name\":\"clock\",\"tool\":\"system_get_clock\",\"arguments\":{\"timezone\":\"UTC\"}}],\"output\":[\"clock\"]}",
+        "expected_results": "Objeto clock con iso, date, timestamp y timezone devueltos por el reloj del sistema.",
+        "inputs": [],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "clock",
+              "schema": {
+                "type": "object",
+                "properties": [
+                  {
+                    "name": "iso",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "date",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "timestamp",
+                    "schema": {
+                      "type": "number",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "timezone",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  }
+                ],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "transform"
+      },
+      {
+        "kind": "simple",
+        "id": "iniciar_reto",
+        "title": "Iniciar y proteger el intento",
+        "instructions": "Abrir https://rpachallengeocr.azurewebsites.net/ en una pestaña propia y observar que la página principal y el botón #start están disponibles. Pulsar #start exactamente una vez. Esperar a que la página confirme In Progress y que la tabla se regenere. Inmediatamente después de confirmar el inicio, llamar browser_protect_state sobre el documento principal, con condiciones estables que identifiquen el reto y la tabla (no filas cuyos IDs cambiarán al paginar). No recargar ni volver a pulsar START. Devolver el tab_id y guard_id reales, y start_confirmed=true solo si se observó el inicio del intento. Si hay CAPTCHA, estado incierto o el inicio no se puede confirmar, detenerse e informar del bloqueo; no repetir START.",
+        "expected_results": "Objeto con start_confirmed=true, tab_id y guard_id devueltos por el navegador después de proteger el estado activo del reto.",
+        "inputs": [],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "start_confirmed",
+              "schema": {
+                "type": "boolean",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "tab_id",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "guard_id",
+              "schema": {
+                "type": "string",
+                "properties": [],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "browser"
+      },
+      {
+        "kind": "simple",
+        "id": "leer_tabla",
+        "title": "Leer todas las filas del conjunto posterior a START",
+        "instructions": "Usar tab_id y guard_id recibidos. Confirmar que el documento protegido sigue siendo el mismo; no recargar ni reiniciar. Leer #tableSandbox y recorrer la paginación observada hasta cubrir todas las páginas del conjunto recién generado. Mantener el orden de tabla. Para cada fila devolver el ID literal, Due Date literal, URL absoluta del enlace Invoice y posición ordinal consecutiva desde 1. Comprobar que se llegó al final de la paginación y que no hay filas repetidas por ID. Devolver [] únicamente si se observó correctamente una tabla vacía; un fallo de lectura, paginación o estado protegido no es una lista vacía y debe detener la tarea. No usar las filas ni los enlaces del dossier pre-START.",
+        "expected_results": "Array ordenado de filas completas del conjunto posterior a START; cada elemento contiene id, due_date, invoice_url y position.",
+        "inputs": [
+          {
+            "name": "tab_id",
+            "source": {
+              "source": "task",
+              "key": "iniciar_reto",
+              "path": "/tab_id"
+            }
+          },
+          {
+            "name": "guard_id",
+            "source": {
+              "source": "task",
+              "key": "iniciar_reto",
+              "path": "/guard_id"
+            }
+          }
+        ],
+        "output_type": "array",
+        "output_schema": {
+          "type": "array",
+          "properties": [],
+          "items": {
+            "type": "object",
+            "properties": [
+              {
+                "name": "id",
+                "schema": {
+                  "type": "string",
+                  "properties": [],
+                  "items": null,
+                  "nullable": false
+                }
+              },
+              {
+                "name": "due_date",
+                "schema": {
+                  "type": "string",
+                  "properties": [],
+                  "items": null,
+                  "nullable": false
+                }
+              },
+              {
+                "name": "invoice_url",
+                "schema": {
+                  "type": "string",
+                  "properties": [],
+                  "items": null,
+                  "nullable": false
+                }
+              },
+              {
+                "name": "position",
+                "schema": {
+                  "type": "integer",
+                  "properties": [],
+                  "items": null,
+                  "nullable": false
+                }
+              }
+            ],
+            "items": null,
+            "nullable": false
+          },
+          "nullable": false
+        },
+        "agent": "browser"
+      },
+      {
+        "kind": "loop",
+        "id": "procesar_facturas",
+        "title": "Procesar filas y facturas en orden",
+        "instructions": "Recorrer todas las filas de la colección en orden. Interpretar Due Date como DD-MM-YYYY. Incluir una factura si su vencimiento es anterior o igual a la fecha UTC de ejecución. Para las filas futuras no descargar la factura. En cada fila vencida o de hoy, completar extracción y normalización antes de seguir. Cualquier factura elegible cuya información obligatoria no se pueda extraer o desambiguar debe detener el proceso; no continuar hacia una carga parcial.",
+        "expected_results": "Resumen del bucle con items, processed_count y failed_count; para cada fila conserva el elemento original y las salidas de fecha y, si era elegible, descarga, extracción y normalización.",
+        "inputs": [],
+        "get_transactions": [],
+        "collection": {
+          "source": "task",
+          "key": "leer_tabla",
+          "path": ""
+        },
+        "item_name": "fila",
+        "body": [
+          {
+            "kind": "simple",
+            "id": "evaluar_fecha",
+            "title": "Comparar el vencimiento con la fecha de ejecución",
+            "instructions": "{\"operations\":[{\"name\":\"due\",\"tool\":\"system_normalize_date\",\"arguments\":{\"value\":{\"$input\":\"fila\",\"path\":\"/due_date\"},\"input_formats\":[\"%d-%m-%Y\"],\"output_format\":\"%d-%m-%Y\"}},{\"name\":\"comparison\",\"tool\":\"system_compare_dates\",\"arguments\":{\"value\":{\"$op\":\"due\",\"path\":\"/value\"},\"input_formats\":[\"%d-%m-%Y\"],\"reference\":{\"$input\":\"fecha_hoy\",\"path\":\"\"},\"reference_format\":\"%Y-%m-%d\"}}],\"output\":[\"due\",\"comparison\"]}",
+            "expected_results": "Operaciones due y comparison; comparison incluye is_due, comparison y fechas ISO comparadas.",
+            "inputs": [
+              {
+                "name": "fila",
+                "source": {
+                  "source": "item",
+                  "key": "fila",
+                  "path": ""
+                }
+              },
+              {
+                "name": "fecha_hoy",
+                "source": {
+                  "source": "task",
+                  "key": "obtener_fecha",
+                  "path": "/clock/date"
+                }
+              }
+            ],
+            "output_type": "object",
+            "output_schema": {
+              "type": "object",
+              "properties": [
+                {
+                  "name": "due",
+                  "schema": {
+                    "type": "object",
+                    "properties": [
+                      {
+                        "name": "value",
+                        "schema": {
+                          "type": "string",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      },
+                      {
+                        "name": "iso_date",
+                        "schema": {
+                          "type": "string",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      },
+                      {
+                        "name": "matched_formats",
+                        "schema": {
+                          "type": "array",
+                          "properties": [],
+                          "items": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          },
+                          "nullable": false
+                        }
+                      }
+                    ],
+                    "items": null,
+                    "nullable": false
+                  }
+                },
+                {
+                  "name": "comparison",
+                  "schema": {
+                    "type": "object",
+                    "properties": [
+                      {
+                        "name": "comparison",
+                        "schema": {
+                          "type": "integer",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      },
+                      {
+                        "name": "is_due",
+                        "schema": {
+                          "type": "boolean",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      },
+                      {
+                        "name": "value_iso",
+                        "schema": {
+                          "type": "string",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      },
+                      {
+                        "name": "reference_iso",
+                        "schema": {
+                          "type": "string",
+                          "properties": [],
+                          "items": null,
+                          "nullable": false
+                        }
+                      }
+                    ],
+                    "items": null,
+                    "nullable": false
+                  }
+                }
+              ],
+              "items": null,
+              "nullable": false
+            },
+            "agent": "transform"
+          },
+          {
+            "kind": "conditional",
+            "id": "si_factura_elegible",
+            "title": "Procesar solo vencimientos pasados o de hoy",
+            "instructions": "Ejecutar extracción y descarga únicamente si comparison.is_due=true. Los vencimientos futuros se omiten; no representan fallos ni generan filas CSV.",
+            "expected_results": "En la rama true, datos normalizados de la factura elegible; en la rama false, no se descarga ni extrae la factura.",
+            "inputs": [],
+            "mode": "if",
+            "condition": {
+              "mode": "all",
+              "predicates": [
+                {
+                  "left": {
+                    "source": "task",
+                    "key": "evaluar_fecha",
+                    "path": "/comparison/is_due"
+                  },
+                  "operator": "eq",
+                  "right": true
+                }
+              ]
+            },
+            "selector": null,
+            "cases": [
+              {
+                "tasks": [
+                  {
+                    "kind": "simple",
+                    "id": "descargar_factura",
+                    "title": "Guardar la imagen de la factura observada",
+                    "instructions": "Con el documento protegido aún activo, guardar directamente la imagen HTTP(S) observada en invoice_url mediante browser_save_resource; no navegar a la URL, no hacer clic y no usar URLs pre-START. Pasar guard_id y tab_id a la operación para preservar la identidad de la página. Verificar el archivo local devuelto y devolver su path real, sha256, filename, mime_type y bytes. Si el recurso no se puede obtener, detenerse; no tratarlo como una fila sin factura.",
+                    "expected_results": "Objeto con path local verificado, sha256, filename, mime_type y bytes de la factura correspondiente a esta fila.",
+                    "inputs": [
+                      {
+                        "name": "invoice_url",
+                        "source": {
+                          "source": "item",
+                          "key": "fila",
+                          "path": "/invoice_url"
+                        }
+                      },
+                      {
+                        "name": "guard_id",
+                        "source": {
+                          "source": "task",
+                          "key": "iniciar_reto",
+                          "path": "/guard_id"
+                        }
+                      },
+                      {
+                        "name": "tab_id",
+                        "source": {
+                          "source": "task",
+                          "key": "iniciar_reto",
+                          "path": "/tab_id"
+                        }
+                      }
+                    ],
+                    "output_type": "object",
+                    "output_schema": {
+                      "type": "object",
+                      "properties": [
+                        {
+                          "name": "path",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "sha256",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "filename",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "mime_type",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "bytes",
+                          "schema": {
+                            "type": "integer",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        }
+                      ],
+                      "items": null,
+                      "nullable": false
+                    },
+                    "agent": "browser"
+                  },
+                  {
+                    "kind": "simple",
+                    "id": "extraer_factura",
+                    "title": "Extraer los cuatro campos de la factura con evidencia",
+                    "instructions": "Inspeccionar el archivo local de esta iteración, verificar su formato, ejecutar OCR y revisar visualmente la página cuando el OCR sea dudoso o haya candidatos distintos. Extraer InvoiceNo, InvoiceDate, CompanyName del emisor y TotalDue, con evidencia de página y región para cada campo. En la factura tipo Sit Amet Corp., leer el número junto a # en la esquina superior derecha y resolver visualmente discrepancias como 11577/11877; fecha junto a Date:; emisor arriba a la izquierda (no usar ACME Inc. de Bill To); importe de la última línea Total del resumen inferior (no Balance Due salvo que coincida con Total). En la factura tipo Aenean LLC, leer Invoice # y fecha de la esquina superior derecha, emisor arriba a la izquierda (no usar ACME Inc. del destinatario) y el importe de la última fila Total (no Subtotal ni Sales Tax). Devolver invoice_no solo con dígitos y sin #; invoice_date como texto de fecha sin etiqueta; company_name literal; total_due con el valor observado, permitiendo símbolo y separador de miles para normalización posterior. No inventar ni redondear. Si un campo requerido está ausente o ambiguo después de revisar la imagen, fallar esta tarea y no producir una fila parcial.",
+                    "expected_results": "Objeto con invoice_no, invoice_date, company_name y total_due, más evidencia de página/región por campo; todos los campos deben corresponder a la imagen local indicada.",
+                    "inputs": [
+                      {
+                        "name": "invoice_path",
+                        "source": {
+                          "source": "task",
+                          "key": "descargar_factura",
+                          "path": "/path"
+                        }
+                      }
+                    ],
+                    "output_type": "object",
+                    "output_schema": {
+                      "type": "object",
+                      "properties": [
+                        {
+                          "name": "invoice_no",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "invoice_date",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "company_name",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "total_due",
+                          "schema": {
+                            "type": "string",
+                            "properties": [],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "evidence",
+                          "schema": {
+                            "type": "object",
+                            "properties": [
+                              {
+                                "name": "invoice_no",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "invoice_date",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "company_name",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "total_due",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              }
+                            ],
+                            "items": null,
+                            "nullable": false
+                          }
+                        }
+                      ],
+                      "items": null,
+                      "nullable": false
+                    },
+                    "agent": "document"
+                  },
+                  {
+                    "kind": "simple",
+                    "id": "normalizar_factura",
+                    "title": "Normalizar fecha e importe para el CSV",
+                    "instructions": "{\"operations\":[{\"name\":\"invoice_date\",\"tool\":\"system_normalize_date\",\"arguments\":{\"value\":{\"$input\":\"factura\",\"path\":\"/invoice_date\"},\"input_formats\":[\"%b %d, %Y\",\"%Y-%m-%d\",\"%d-%m-%Y\"],\"output_format\":\"%d-%m-%Y\"}},{\"name\":\"total_due\",\"tool\":\"system_normalize_decimal\",\"arguments\":{\"value\":{\"$input\":\"factura\",\"path\":\"/total_due\"},\"decimal_separator\":\".\",\"group_separator\":\",\",\"currency_symbols\":[\"$\",\"€\"],\"scale\":2}}],\"output\":[\"invoice_date\",\"total_due\"]}",
+                    "expected_results": "Objetos invoice_date y total_due de las operaciones; la fecha tiene el formato DD-MM-YYYY y el importe una cadena decimal con punto y dos decimales.",
+                    "inputs": [
+                      {
+                        "name": "factura",
+                        "source": {
+                          "source": "task",
+                          "key": "extraer_factura",
+                          "path": ""
+                        }
+                      }
+                    ],
+                    "output_type": "object",
+                    "output_schema": {
+                      "type": "object",
+                      "properties": [
+                        {
+                          "name": "invoice_date",
+                          "schema": {
+                            "type": "object",
+                            "properties": [
+                              {
+                                "name": "value",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "iso_date",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "matched_formats",
+                                "schema": {
+                                  "type": "array",
+                                  "properties": [],
+                                  "items": {
+                                    "type": "string",
+                                    "properties": [],
+                                    "items": null,
+                                    "nullable": false
+                                  },
+                                  "nullable": false
+                                }
+                              }
+                            ],
+                            "items": null,
+                            "nullable": false
+                          }
+                        },
+                        {
+                          "name": "total_due",
+                          "schema": {
+                            "type": "object",
+                            "properties": [
+                              {
+                                "name": "value",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "scale",
+                                "schema": {
+                                  "type": "integer",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              },
+                              {
+                                "name": "rounding",
+                                "schema": {
+                                  "type": "string",
+                                  "properties": [],
+                                  "items": null,
+                                  "nullable": false
+                                }
+                              }
+                            ],
+                            "items": null,
+                            "nullable": false
+                          }
+                        }
+                      ],
+                      "items": null,
+                      "nullable": false
+                    },
+                    "agent": "transform"
+                  }
+                ],
+                "result": {
+                  "source": "task",
+                  "key": "normalizar_factura",
+                  "path": ""
+                },
+                "value": true
+              },
+              {
+                "tasks": [],
+                "result": null,
+                "value": false
+              }
+            ],
+            "default_case": null
+          }
+        ],
+        "max_items": null
+      },
+      {
+        "kind": "simple",
+        "id": "consolidar_csv",
+        "title": "Consolidar registros elegibles y escribir el CSV",
+        "instructions": "{\"operations\":[{\"name\":\"eligible\",\"op\":\"collect\",\"from\":{\"$input\":\"loop_items\"},\"where\":[{\"path\":\"/status\",\"equals\":\"completed\"},{\"path\":\"/outputs/evaluar_fecha/comparison/is_due\",\"equals\":true}],\"fields\":{\"ID\":\"/item/id\",\"DueDate\":\"/item/due_date\",\"InvoiceNo\":\"/outputs/extraer_factura/invoice_no\",\"InvoiceDate\":\"/outputs/normalizar_factura/invoice_date/value\",\"CompanyName\":\"/outputs/extraer_factura/company_name\",\"TotalDue\":\"/outputs/normalizar_factura/total_due/value\"}},{\"name\":\"csv\",\"tool\":\"system_write_csv\",\"arguments\":{\"path\":{\"$input\":\"csv_path\",\"path\":\"\"},\"rows\":{\"$op\":\"eligible\",\"path\":\"/rows\"},\"columns\":[\"ID\",\"DueDate\",\"InvoiceNo\",\"InvoiceDate\",\"CompanyName\",\"TotalDue\"],\"delimiter\":\",\",\"quotechar\":\"\\\"\",\"encoding\":\"utf-8\",\"line_terminator\":\"\\r\\n\",\"overwrite\":false}}],\"output\":[\"eligible\",\"csv\"]}",
+        "expected_results": "Objeto eligible con count y filas en orden de tabla, y csv con ruta, bytes y SHA-256 reales del archivo escrito.",
+        "inputs": [
+          {
+            "name": "loop_items",
+            "source": {
+              "source": "task",
+              "key": "procesar_facturas",
+              "path": "/items"
+            }
+          },
+          {
+            "name": "csv_path",
+            "source": {
+              "source": "task",
+              "key": "preparar_recursos",
+              "path": "/csv_path"
+            }
+          }
+        ],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "eligible",
+              "schema": {
+                "type": "object",
+                "properties": [
+                  {
+                    "name": "count",
+                    "schema": {
+                      "type": "integer",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "rows",
+                    "schema": {
+                      "type": "array",
+                      "properties": [],
+                      "items": {
+                        "type": "object",
+                        "properties": [
+                          {
+                            "name": "ID",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          },
+                          {
+                            "name": "DueDate",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          },
+                          {
+                            "name": "InvoiceNo",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          },
+                          {
+                            "name": "InvoiceDate",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          },
+                          {
+                            "name": "CompanyName",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          },
+                          {
+                            "name": "TotalDue",
+                            "schema": {
+                              "type": "string",
+                              "properties": [],
+                              "items": null,
+                              "nullable": false
+                            }
+                          }
+                        ],
+                        "items": null,
+                        "nullable": false
+                      },
+                      "nullable": false
+                    }
+                  }
+                ],
+                "items": null,
+                "nullable": false
+              }
+            },
+            {
+              "name": "csv",
+              "schema": {
+                "type": "object",
+                "properties": [
+                  {
+                    "name": "path",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "bytes",
+                    "schema": {
+                      "type": "integer",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "sha256",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  }
+                ],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "transform"
+      },
+      {
+        "kind": "simple",
+        "id": "validar_csv",
+        "title": "Validar esquema, dialecto y cobertura antes de subir",
+        "instructions": "{\"operations\":[{\"name\":\"validation\",\"tool\":\"system_validate_csv\",\"arguments\":{\"path\":{\"$input\":\"csv_path\",\"path\":\"\"},\"columns\":[\"ID\",\"DueDate\",\"InvoiceNo\",\"InvoiceDate\",\"CompanyName\",\"TotalDue\"],\"reference_path\":\"/Users/enriquecrespodebenito/Documents/RPA_AGENT/tests/runs/plan-D4-75f5c101/recon/example.csv\",\"delimiter\":\",\",\"encoding\":\"utf-8\",\"line_terminator\":\"\\r\\n\",\"quotechar\":\"\\\"\",\"date_columns\":{\"DueDate\":\"%d-%m-%Y\",\"InvoiceDate\":\"%d-%m-%Y\"},\"decimal_columns\":{\"TotalDue\":2},\"id_column\":\"ID\",\"required_columns\":[\"ID\",\"DueDate\",\"InvoiceNo\",\"InvoiceDate\",\"CompanyName\",\"TotalDue\"],\"expected_rows\":{\"$input\":\"expected_rows\",\"path\":\"\"}}}],\"output\":[\"validation\"]}",
+        "expected_results": "Objeto con valid, path y sha256 devueltos por system_validate_csv; valid=true solo si pasa toda la validación del archivo y de sus filas.",
+        "inputs": [
+          {
+            "name": "csv_path",
+            "source": {
+              "source": "task",
+              "key": "consolidar_csv",
+              "path": "/csv/path"
+            }
+          },
+          {
+            "name": "expected_rows",
+            "source": {
+              "source": "task",
+              "key": "consolidar_csv",
+              "path": "/eligible/count"
+            }
+          }
+        ],
+        "output_type": "object",
+        "output_schema": {
+          "type": "object",
+          "properties": [
+            {
+              "name": "validation",
+              "schema": {
+                "type": "object",
+                "properties": [
+                  {
+                    "name": "valid",
+                    "schema": {
+                      "type": "boolean",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "path",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  },
+                  {
+                    "name": "sha256",
+                    "schema": {
+                      "type": "string",
+                      "properties": [],
+                      "items": null,
+                      "nullable": false
+                    }
+                  }
+                ],
+                "items": null,
+                "nullable": false
+              }
+            }
+          ],
+          "items": null,
+          "nullable": false
+        },
+        "agent": "transform"
+      },
+      {
+        "kind": "conditional",
+        "id": "publicar_y_capturar",
+        "title": "Publicar el CSV validado y capturar el éxito",
+        "instructions": "Solo la rama valid=true puede subir el archivo. Si la validación es falsa, no seleccionar el CSV ni afirmar que el reto se completó; conservar el resultado de validación como salida de esta rama sin realizar acciones externas.",
+        "expected_results": "Si valid=true, una única selección del CSV verificado, comprobación de CONGRATS y captura de pantalla guardada. Si valid=false, no hay envío ni captura de éxito.",
+        "inputs": [],
+        "mode": "if",
+        "condition": {
+          "mode": "all",
+          "predicates": [
+            {
+              "left": {
+                "source": "task",
+                "key": "validar_csv",
+                "path": "/validation/valid"
+              },
+              "operator": "eq",
+              "right": true
+            }
+          ]
+        },
+        "selector": null,
+        "cases": [
+          {
+            "tasks": [
+              {
+                "kind": "simple",
+                "id": "confirmar_subida",
+                "title": "Subir una vez el CSV con hash verificado y verificar el resultado",
+                "instructions": "Antes de seleccionar el archivo, comprobar browser_check_state con el guard_id recibido y verificar que la tabla protegida sigue siendo la del intento actual. Usar table_records y la paginación observada para llegar a la última página, sin recargar ni reiniciar; comprobar que los IDs visibles allí coinciden en orden con los últimos registros esperados de table_records y que se muestra el control de carga. Ejecutar browser_upload_verified una sola vez en #submit input[type=file][name=csv], con path de validación y expected_sha256 de system_validate_csv; pasar guard_id. La selección del archivo envía automáticamente el formulario: no pulsar un segundo botón ni volver a seleccionar. Esperar la respuesta de la aplicación y observar el resultado. Solo completar con success=true si la página muestra claramente CONGRATS y se puede leer la duración que presenta el reto; devolver duration_seconds numérico, duration_text literal y result_text observado. Tras confirmar el resultado final, ejecutar browser_check_state con final=true y comprobaciones del estado de éxito observado. Si la selección fue incierta, el hash no coincide, la aplicación muestra FAILED o no se puede confirmar el éxito, no reintentar; detener la tarea e informar del bloqueo.",
+                "expected_results": "Objeto con success=true, application_verified=true, duración numérica y textual mostrada por el reto, y texto observado de CONGRATS.",
+                "inputs": [
+                  {
+                    "name": "path",
+                    "source": {
+                      "source": "task",
+                      "key": "validar_csv",
+                      "path": "/validation/path"
+                    }
+                  },
+                  {
+                    "name": "expected_sha256",
+                    "source": {
+                      "source": "task",
+                      "key": "validar_csv",
+                      "path": "/validation/sha256"
+                    }
+                  },
+                  {
+                    "name": "guard_id",
+                    "source": {
+                      "source": "task",
+                      "key": "iniciar_reto",
+                      "path": "/guard_id"
+                    }
+                  },
+                  {
+                    "name": "tab_id",
+                    "source": {
+                      "source": "task",
+                      "key": "iniciar_reto",
+                      "path": "/tab_id"
+                    }
+                  },
+                  {
+                    "name": "table_records",
+                    "source": {
+                      "source": "task",
+                      "key": "leer_tabla",
+                      "path": ""
+                    }
+                  }
+                ],
+                "output_type": "object",
+                "output_schema": {
+                  "type": "object",
+                  "properties": [
+                    {
+                      "name": "success",
+                      "schema": {
+                        "type": "boolean",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "application_verified",
+                      "schema": {
+                        "type": "boolean",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "duration_seconds",
+                      "schema": {
+                        "type": "number",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "duration_text",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "result_text",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    }
+                  ],
+                  "items": null,
+                  "nullable": false
+                },
+                "agent": "browser"
+              },
+              {
+                "kind": "simple",
+                "id": "capturar_exito",
+                "title": "Guardar la captura de la página de éxito",
+                "instructions": "Capturar la página de éxito actual sin navegar, recargar ni alterar su estado. Guardar la captura de pantalla PNG en screenshot_path, dentro del directorio solicitado. La imagen debe mostrar claramente CONGRATS y la duración del reto. Verificar que el archivo de captura se creó y devolver su ruta real, SHA-256 y bytes. Copiar además duration_seconds, duration_text y result_text de upload_result sin modificarlos.",
+                "expected_results": "Objeto con path de captura dentro del directorio solicitado, hash y bytes reales, y la duración literal y numérica mostrada en la pantalla de éxito.",
+                "inputs": [
+                  {
+                    "name": "screenshot_path",
+                    "source": {
+                      "source": "task",
+                      "key": "preparar_recursos",
+                      "path": "/screenshot_path"
+                    }
+                  },
+                  {
+                    "name": "upload_result",
+                    "source": {
+                      "source": "task",
+                      "key": "confirmar_subida",
+                      "path": ""
+                    }
+                  }
+                ],
+                "output_type": "object",
+                "output_schema": {
+                  "type": "object",
+                  "properties": [
+                    {
+                      "name": "path",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "sha256",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "bytes",
+                      "schema": {
+                        "type": "integer",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "duration_seconds",
+                      "schema": {
+                        "type": "number",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "duration_text",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    },
+                    {
+                      "name": "result_text",
+                      "schema": {
+                        "type": "string",
+                        "properties": [],
+                        "items": null,
+                        "nullable": false
+                      }
+                    }
+                  ],
+                  "items": null,
+                  "nullable": false
+                },
+                "agent": "browser"
+              }
+            ],
+            "result": {
+              "source": "task",
+              "key": "capturar_exito",
+              "path": ""
+            },
+            "value": true
+          },
+          {
+            "tasks": [],
+            "result": {
+              "source": "task",
+              "key": "validar_csv",
+              "path": ""
+            },
+            "value": false
+          }
+        ],
+        "default_case": null
+      }
+    ],
+    "responsibilities": [
+      {
+        "id": "preparacion",
+        "objective": "Preparar un destino seguro para los artefactos y obtener la fecha de ejecución antes de iniciar el cronómetro.",
+        "task_ids": [
+          "preparar_recursos",
+          "obtener_fecha"
+        ],
+        "children": []
+      },
+      {
+        "id": "ejecucion_reto",
+        "objective": "Completar el reto protegido de principio a fin, procesar y validar todas las facturas elegibles, publicar el CSV y conservar evidencia del éxito y su duración.",
+        "task_ids": [
+          "iniciar_reto",
+          "leer_tabla",
+          "procesar_facturas",
+          "consolidar_csv",
+          "validar_csv",
+          "publicar_y_capturar"
+        ],
+        "children": []
+      }
+    ],
+    "blockers": []
+  },
+  "created_at": "2026-12-10T13:28:10+00:00",
+  "created_by_run": "75f5c101ccef42cc90a918d9ba112c8f",
+  "updated_at": "2026-12-10T13:39:11+00:00",
+  "uses": 2,
+  "successes": 2,
+  "consecutive_failures": 0,
+  "retired": false,
+  "replaces": "b60467abb08040b9a78f1af9581b4aea",
+  "last_run": "873d618debe94e71a0bbfa8287332027"
+}

@@ -1,0 +1,62 @@
+{
+  "recipe_id": "quotes_scroll",
+  "domain": "quotes.toscrape.com",
+  "description": "Citas y autor en la página de scroll infinito; desplaza hasta que no se carguen más elementos.",
+  "page_type": "list",
+  "item_selector": ".quote",
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "texto",
+      "selector": ".text",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "autor",
+      "selector": ".author",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": null,
+    "scroll": true,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://quotes\\.toscrape\\.com/scroll/?$",
+  "key_fields": [
+    "texto",
+    "autor"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T10:35:47",
+    "sample_urls": [
+      "https://quotes.toscrape.com/scroll"
+    ],
+    "validation_urls": [],
+    "fill_rate_sample": {
+      "texto": 1.0,
+      "autor": 1.0
+    },
+    "fill_rate_unseen": null
+  }
+}

@@ -1,0 +1,952 @@
+--- a/cli/Cargo.toml
++++ b/cli/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "agent-browser"
+-version = "0.42.0"
++version = "0.42.0+rpa-cdp-wait3"
+ edition = "2021"
+ description = "Fast browser automation CLI for AI agents"
+ license = "Apache-2.0"
+--- a/cli/Cargo.lock
++++ b/cli/Cargo.lock
+@@ -45,7 +45,7 @@
+ 
+ [[package]]
+ name = "agent-browser"
+-version = "0.42.0"
++version = "0.42.0+rpa-cdp-wait3"
+ dependencies = [
+  "aes-gcm",
+  "async-trait",
+--- a/cli/src/main.rs
++++ b/cli/src/main.rs
+@@ -1,4 +1,6 @@
+ mod browser_security;
++mod cdp_wait;
++mod rpa_dispatch;
+ mod ca_bundle;
+ mod chat;
+ mod color;
+@@ -1690,6 +1692,7 @@
+         }
+     };
+     attach_input_mode(&mut cmd, &flags);
++    crate::rpa_dispatch::attach_request_nonce(&mut cmd);
+     // Stdin batches are read before launch decisions so a batch of `read`
+     // commands is recognized as browserless, like one given as arguments.
+     if cmd.get("action").and_then(|v| v.as_str()) == Some("batch") && cmd.get("commands").is_none()
+--- a/cli/src/commands.rs
++++ b/cli/src/commands.rs
+@@ -1395,6 +1395,7 @@
+                 || endpoint.starts_with("https://")
+             {
+                 let mut cmd = json!({ "id": id, "action": "launch", "cdpUrl": endpoint });
++                crate::cdp_wait::mark_explicit_connect(&mut cmd);
+                 if let Some(ref raw) = flags.cdp_headers {
+                     cmd["cdpHeaders"] =
+                         parse_cdp_headers(raw).map_err(|message| ParseError::InvalidValue {
+@@ -1433,6 +1434,7 @@
+                     }
+                 };
+                 let mut cmd = json!({ "id": id, "action": "launch", "cdpPort": port });
++                crate::cdp_wait::mark_explicit_connect(&mut cmd);
+                 if let Some(ref raw) = flags.cdp_headers {
+                     cmd["cdpHeaders"] =
+                         parse_cdp_headers(raw).map_err(|message| ParseError::InvalidValue {
+--- a/cli/src/connection.rs
++++ b/cli/src/connection.rs
+@@ -979,13 +979,10 @@
+         // Check version: if the running daemon is from a different CLI
+         // version (e.g. after an upgrade), kill it and start a fresh one.
+         if !daemon_version_matches(session) {
+-            eprintln!(
+-                "{} Daemon version mismatch detected, restarting...",
+-                crate::color::warning_indicator()
+-            );
+-            stop_existing_daemon_for_restart(session);
+-            restarted = true;
+-            // Fall through to spawn a new daemon below
++            return Err(format!(
++                "Session '{}' belongs to another agent-browser build; use a new session for the application-local CDP connection transport. Existing session was not stopped.",
++                session
++            ));
+         } else {
+             match ready_existing_daemon_result(session, opts, Duration::from_secs(1)) {
+                 Some(result) => return Ok(result),
+@@ -1345,7 +1342,7 @@
+ 
+     let stream = connect(session).map_err(SendError::NotSent)?;
+ 
+-    stream.set_read_timeout(Some(read_timeout_for(cmd))).ok();
++    stream.set_read_timeout(if crate::cdp_wait::requested(cmd) { None } else { Some(read_timeout_for(cmd)) }).ok();
+     stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
+ 
+     exchange(stream, json_str.as_bytes())
+--- a/cli/src/native/cdp/client.rs
++++ b/cli/src/native/cdp/client.rs
+@@ -319,7 +319,7 @@
+                     });
+                 }
+ 
+-                let parsed: CdpMessage = match serde_json::from_str(&msg) {
++                let mut parsed: CdpMessage = match serde_json::from_str(&msg) {
+                     Ok(parsed) => parsed,
+                     Err(_) => {
+                         let repaired = sanitize_lone_surrogates(&msg);
+@@ -331,6 +331,7 @@
+                                     let waiter = pending_clone.lock().await.remove(&id);
+                                     if let Some(tx) = waiter {
+                                         let _ = tx.send(CdpMessage {
++                                            rpa_protocol_response: false,
+                                             id: Some(id),
+                                             result: None,
+                                             error: Some(CdpError {
+@@ -353,6 +354,7 @@
+                     }
+                 };
+ 
++                parsed.rpa_protocol_response = true;
+                 if let Some(id) = parsed.id {
+                     // Response to a command
+                     let mut pending = pending_clone.lock().await;
+@@ -442,6 +444,13 @@
+         })
+     }
+ 
++    /// Cancel only this CDP transport; never close the borrowed browser.
++    pub(crate) fn cancel_connection_transport(&self) {
++        self.closed.store(true, Ordering::SeqCst);
++        let _ = self.cancel_tx.send(true);
++        let _ = self.socket.shutdown(Shutdown::Both);
++    }
++
+     fn ensure_open(&self) -> Result<(), String> {
+         if self.closed.load(Ordering::SeqCst) {
+             Err(CONNECTION_CLOSED_ERROR.to_string())
+@@ -486,6 +495,7 @@
+         params: Option<Value>,
+         session_id: Option<&str>,
+     ) -> Result<Value, String> {
++        let mut dispatch_trace = crate::rpa_dispatch::CdpCall::begin(method);
+         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+ 
+         let cmd = CdpCommand {
+@@ -513,6 +523,7 @@
+             let mut pending = self.pending.lock().await;
+             pending.insert(id, tx);
+             drop(pending);
++            crate::rpa_dispatch::CdpCall::before_send(method);
+             if let Err(error) = ws_tx.send(Message::Text(json)).await {
+                 self.pending.lock().await.remove(&id);
+                 guard.done = true;
+@@ -520,7 +531,7 @@
+             }
+         }
+ 
+-        let response = match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
++        let response = match crate::cdp_wait::timeout(std::time::Duration::from_secs(30), rx).await {
+             Ok(Ok(resp)) => {
+                 guard.done = true;
+                 resp
+@@ -537,10 +548,16 @@
+         };
+ 
+         if let Some(error) = response.error {
++            if response.rpa_protocol_response && error.code.is_some()
++                && response.result.is_none() && response.method.is_none() {
++                dispatch_trace.acknowledged_protocol_error();
++            }
+             return Err(format!("CDP error ({}): {}", method, error));
+         }
+ 
+-        Ok(response.result.unwrap_or(Value::Null))
++        let result = response.result.unwrap_or(Value::Null);
++        dispatch_trace.success(&result);
++        Ok(result)
+     }
+ 
+     pub fn subscribe(&self) -> broadcast::Receiver<CdpEvent> {
+@@ -612,7 +629,10 @@
+             .send_command(method, Some(params_value), session_id)
+             .await?;
+         serde_json::from_value(result)
+-            .map_err(|e| format!("Failed to deserialize CDP response for {}: {}", method, e))
++            .map_err(|e| {
++                crate::rpa_dispatch::uncertain();
++                format!("Failed to deserialize CDP response for {}: {}", method, e)
++            })
+     }
+ 
+     pub async fn send_command_no_params(
+@@ -634,6 +654,8 @@
+         params: Option<Value>,
+         session_id: Option<&str>,
+     ) -> Result<(), String> {
++        // No response is available to establish a completed preparatory read.
++        crate::rpa_dispatch::uncertain();
+         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+         let cmd = CdpCommand {
+             id,
+@@ -656,6 +678,7 @@
+     /// Send raw JSON through the WebSocket without tracking a response.
+     /// Used by the inspect proxy to forward DevTools frontend messages.
+     pub async fn send_raw(&self, json: String) -> Result<(), String> {
++        crate::rpa_dispatch::uncertain();
+         let mut ws_tx = self.ws_tx.lock().await;
+         self.ensure_open()?;
+         ws_tx
+@@ -682,6 +705,7 @@
+ 
+ impl InspectProxyHandle {
+     pub async fn send_raw(&self, json: String) -> Result<(), String> {
++        crate::rpa_dispatch::uncertain();
+         let mut ws_tx = self.ws_tx.lock().await;
+         if self.closed.load(Ordering::SeqCst) {
+             return Err(CONNECTION_CLOSED_ERROR.to_string());
+@@ -1268,4 +1292,41 @@
+         drop(client);
+         server.abort();
+     }
++    #[tokio::test]
++    async fn rpa_real_protocol_error_is_distinct_from_malformed_or_lost_response() {
++        for variant in ["acknowledged", "malformed", "closed"] {
++            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++            let url = format!("ws://{}", listener.local_addr().unwrap());
++            let server = tokio::spawn(async move {
++                let (stream, _) = listener.accept().await.unwrap();
++                let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
++                let command = ws.next().await.unwrap().unwrap().into_text().unwrap();
++                let id = serde_json::from_str::<Value>(&command).unwrap()["id"].as_u64().unwrap();
++                if variant == "acknowledged" {
++                    ws.send(Message::Text(json!({"id":id,"error":{"code":-32000,"message":"Any browser-provided text"}}).to_string())).await.unwrap();
++                } else if variant == "malformed" {
++                    // Even a forged internal provenance field cannot turn the
++                    // local synthetic parse error into a browser acknowledgement.
++                    ws.send(Message::Text(json!({"id":id,"method":42,"rpaProtocolResponse":true}).to_string())).await.unwrap();
++                } else {
++                    ws.close(None).await.unwrap(); return;
++                }
++                while ws.next().await.is_some() {}
++            });
++            let client = CdpClient::connect(&url).await.unwrap();
++            let request = json!({"action":"click","selector":"@e1",
++                "rpaDispatchNonce":"0123456789abcdef0123456789abcdef"});
++            let out = crate::rpa_dispatch::run(&request, true, async {
++                crate::rpa_dispatch::resolving_target_for("@e1", async {
++                    assert!(client.send_command_no_params("DOM.getBoxModel", None).await.is_err());
++                    crate::rpa_dispatch::resolution_failure("No unique target in observed AX tree");
++                }).await;
++                json!({"success":false,"error":"No unique target in observed AX tree"})
++            }).await;
++            assert_eq!(out.pointer("/data/rpa_dispatch_evidence").is_some(), variant == "acknowledged", "{variant}");
++            client.close().await;
++            server.await.unwrap();
++        }
++    }
++
+ }
+--- a/cli/src/native/cdp/discovery.rs
++++ b/cli/src/native/cdp/discovery.rs
+@@ -142,7 +142,7 @@
+         port
+     );
+ 
+-    let body = tokio::time::timeout(timeout, reqwest_get_string(&url, headers))
++    let body = crate::cdp_wait::timeout(timeout, reqwest_get_string(&url, headers))
+         .await
+         .map_err(|_| format!("Timeout connecting to CDP at {}:{}", host, port))?
+         .map_err(|e| format!("Failed to connect to CDP at {}:{}: {}", host, port, e))?;
+@@ -209,7 +209,7 @@
+         port
+     );
+ 
+-    let body = tokio::time::timeout(timeout, reqwest_get_string(&url, headers))
++    let body = crate::cdp_wait::timeout(timeout, reqwest_get_string(&url, headers))
+         .await
+         .map_err(|_| format!("Timeout connecting to /json/list at {}:{}", host, port))?
+         .map_err(|e| {
+@@ -266,7 +266,7 @@
+         }
+     }
+ 
+-    tokio::time::timeout(timeout, async {
++    crate::cdp_wait::timeout(timeout, async {
+         let (mut ws_stream, _) = tokio_tungstenite::connect_async(request)
+             .await
+             .map_err(|e| format!("WebSocket connect failed at {}: {}", ws_url, e))?;
+--- a/cli/src/native/browser.rs
++++ b/cli/src/native/browser.rs
+@@ -801,7 +801,11 @@
+         url: &str,
+         headers: Option<Vec<(String, String)>>,
+     ) -> Result<Self, String> {
+-        wait_while_cdp_port_refuses(url, CDP_PORT_WAIT).await;
++        // An explicit unbounded connect makes one real connection attempt;
++        // connection refusal is an error, not an instruction to retry forever.
++        if !crate::cdp_wait::active() {
++            wait_while_cdp_port_refuses(url, CDP_PORT_WAIT).await;
++        }
+         Self::connect_cdp_with_headers(url, headers).await
+     }
+ 
+@@ -825,6 +829,7 @@
+     ) -> Result<Self, String> {
+         let ws_url = resolve_cdp_url(url, headers.as_deref().unwrap_or_default()).await?;
+         let client = Arc::new(CdpClient::connect_with_headers(&ws_url, headers).await?);
++        crate::cdp_wait::track(&client);
+         let mut manager = Self {
+             client,
+             browser_process: None,
+--- a/cli/src/native/daemon.rs
++++ b/cli/src/native/daemon.rs
+@@ -621,14 +621,26 @@
+                     .unwrap_or_default()
+                     .to_string();
+ 
+-                let response = {
++                let execute = async {
+                     let mut s = state.lock().await;
+                     let response = execute_command(&cmd, &mut s).await;
+-                    // Refresh while the state lock is still held. An idle
+-                    // timer waiting on this command will observe the updated
+-                    // clock as soon as it acquires the lock.
++                    // Refresh while the state lock is still held.
+                     idle_activity.mark();
+                     response
++                };
++                let response = if crate::cdp_wait::requested(&cmd) {
++                    match crate::cdp_wait::until_disconnect(execute, &mut buf_reader).await {
++                        Some(response) => response,
++                        None => {
++                            // No receipt is emitted for a cancelled request.
++                            // Clear any unfinished flow marker, preserving recorded history.
++                            state.lock().await.flow.exit(None);
++                            idle_activity.mark();
++                            break;
++                        }
++                    }
++                } else {
++                    execute.await
+                 };
+ 
+                 let closing = close_completed_response(&action, &response);
+--- /dev/null
++++ b/cli/src/cdp_wait.rs
+@@ -0,0 +1,117 @@
++//! Application-local, request-scoped CDP connection wait policy.
++//! The daemon never reads the activation environment: only an explicit
++//! `connect` request can carry the marker set by the CLI parser.
++use std::future::Future;
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++use serde_json::Value;
++use tokio::io::{AsyncRead, AsyncReadExt};
++use crate::native::cdp::client::CdpClient;
++
++tokio::task_local! {
++    static CONNECTING: Arc<Mutex<Vec<Arc<CdpClient>>>>;
++}
++
++pub fn requested(cmd: &Value) -> bool {
++    cmd.get("rpaCdpConnectionWait").and_then(Value::as_bool) == Some(true)
++        && cmd.get("action").and_then(Value::as_str) == Some("launch")
++        && (cmd.get("cdpUrl").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
++            || cmd.get("cdpPort").and_then(Value::as_u64).is_some_and(|v| (1..=65535).contains(&v)))
++}
++
++pub fn mark_explicit_connect(cmd: &mut Value) {
++    if std::env::var("RPA_AGENT_BROWSER_CDP_WAIT").as_deref() == Ok("unbounded") {
++        cmd["rpaCdpConnectionWait"] = Value::Bool(true);
++    }
++}
++
++pub fn active() -> bool { CONNECTING.try_with(|_| ()).is_ok() }
++
++pub fn track(client: &Arc<CdpClient>) {
++    let _ = CONNECTING.try_with(|clients| {
++        clients.lock().unwrap_or_else(|e| e.into_inner()).push(client.clone());
++    });
++}
++
++/// Preserve all ordinary deadlines. Only the current connection task may
++/// await CDP discovery/initialization without a deadline.
++pub async fn timeout<F: Future>(duration: Duration, future: F)
++    -> Result<F::Output, tokio::time::error::Elapsed> {
++    if active() { Ok(future.await) } else { tokio::time::timeout(duration, future).await }
++}
++
++struct PendingConnection {
++    clients: Arc<Mutex<Vec<Arc<CdpClient>>>>,
++    completed: bool,
++}
++impl Drop for PendingConnection {
++    fn drop(&mut self) {
++        if !self.completed {
++            for client in self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter() {
++                // Shut down only transports created by this request. Never
++                // send Browser.close or close a pre-existing attached client.
++                client.cancel_connection_transport();
++            }
++        }
++    }
++}
++
++/// One request per CLI connection. EOF/error (or unsolicited further bytes)
++/// cancels this connect future. Dropping it cancels an in-flight handshake;
++/// the guard also releases transports created before initialization finished.
++pub async fn until_disconnect<F: Future, R: AsyncRead + Unpin>(
++    future: F, reader: &mut R,
++) -> Option<F::Output> {
++    let clients = Arc::new(Mutex::new(Vec::new()));
++    let mut guard = PendingConnection { clients: clients.clone(), completed: false };
++    let mut byte = [0u8; 1];
++    let result = CONNECTING.scope(clients, async {
++        tokio::select! {
++            biased;
++            _ = reader.read(&mut byte) => None,
++            result = future => Some(result),
++        }
++    }).await;
++    guard.completed = result.is_some();
++    result
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++    #[test]
++    fn rpa_marker_requires_explicit_cdp_launch() {
++        assert!(requested(&json!({"action":"launch","cdpUrl":"ws://localhost/a","rpaCdpConnectionWait":true})));
++        for cmd in [json!({"action":"click","cdpPort":9222,"rpaCdpConnectionWait":true}),
++            json!({"action":"launch","rpaCdpConnectionWait":true}),
++            json!({"action":"launch","cdpPort":9222}),
++            json!({"action":"launch","cdpPort":0,"rpaCdpConnectionWait":true})] {
++            assert!(!requested(&cmd));
++        }
++    }
++    #[tokio::test]
++    async fn rpa_scope_removes_only_connection_deadline_and_restores_default() {
++        let (_peer, mut reader) = tokio::io::duplex(1);
++        let result = until_disconnect(async {
++            assert!(active());
++            timeout(Duration::from_millis(1), tokio::time::sleep(Duration::from_millis(20))).await
++        }, &mut reader).await;
++        assert!(matches!(result, Some(Ok(()))));
++        assert!(!active());
++        assert!(timeout(Duration::from_millis(1), std::future::pending::<()>()).await.is_err());
++    }
++    #[tokio::test]
++    async fn rpa_peer_disconnect_cancels_pending_future() {
++        let (peer, mut reader) = tokio::io::duplex(1);
++        drop(peer);
++        let result = until_disconnect(std::future::pending::<()>(), &mut reader).await;
++        assert!(result.is_none());
++        assert!(!active());
++    }
++    #[tokio::test]
++    async fn rpa_real_errors_propagate_without_retry() {
++        let (_peer, mut reader) = tokio::io::duplex(1);
++        assert_eq!(until_disconnect(async { Err::<(), _>("closed") }, &mut reader).await, Some(Err("closed")));
++    }
++}
+--- a/cli/src/native/actions.rs
++++ b/cli/src/native/actions.rs
+@@ -2974,7 +2974,8 @@
+ /// The command future is large; boxing it keeps it off the caller's stack,
+ /// which a debug-build test thread would otherwise overflow.
+ pub async fn execute_command(cmd: &Value, state: &mut DaemonState) -> Value {
+-    Box::pin(execute_command_flow(cmd, state)).await
++    let native_browser = state.browser.is_some() && state.webdriver_backend.is_none();
++    crate::rpa_dispatch::run(cmd, native_browser, Box::pin(execute_command_flow(cmd, state))).await
+ }
+ 
+ async fn execute_command_flow(cmd: &Value, state: &mut DaemonState) -> Value {
+--- a/cli/src/native/element.rs
++++ b/cli/src/native/element.rs
+@@ -332,6 +332,7 @@
+     require_actionable: bool,
+ ) -> Result<(f64, f64), String> {
+     let owner_object_id = frame_owner_object_id(client, session_id, frame_id).await?;
++    crate::rpa_dispatch::viewport_preparation();
+     let find_expr = build_find_element_js_in("doc", selector);
+     let function = format!(
+         r#"function() {{
+@@ -384,6 +385,9 @@
+     let y = value.and_then(|v| v.get("y")).and_then(|v| v.as_f64());
+     match (x, y) {
+         (Some(x), Some(y)) => Ok((x, y)),
++        _ if value == Some(&Value::Null) => Err(unresolved_target_error(format!(
++            "Element not found in the selected frame: {}", selector
++        ))),
+         _ => Err(format!(
+             "Element not found in the selected frame: {}",
+             selector
+@@ -430,10 +434,23 @@
+     iframe_sessions: &HashMap<String, String>,
+     require_actionable: bool,
+ ) -> Result<(f64, f64, String), String> {
++    crate::rpa_dispatch::resolving_target_for(selector_or_ref, resolve_element_center_inner(
++        client, session_id, ref_map, selector_or_ref, iframe_sessions, require_actionable,
++    )).await
++}
++
++async fn resolve_element_center_inner(
++    client: &CdpClient,
++    session_id: &str,
++    ref_map: &RefMap,
++    selector_or_ref: &str,
++    iframe_sessions: &HashMap<String, String>,
++    require_actionable: bool,
++) -> Result<(f64, f64, String), String> {
+     if let Some(ref_id) = parse_ref(selector_or_ref) {
+         let entry = ref_map
+             .get(&ref_id)
+-            .ok_or_else(|| format!("Unknown ref: {}", ref_id))?;
++            .ok_or_else(|| unresolved_target_error(format!("Unknown ref: {}", ref_id)))?;
+ 
+         let effective_session_id =
+             resolve_frame_session(entry.frame_id.as_deref(), session_id, iframe_sessions);
+@@ -468,7 +485,7 @@
+                 return Ok((x, y, effective_session_id.to_string()));
+             }
+             if !entry.allow_role_fallback {
+-                return Err(format!("Element ref {ref_id} is stale"));
++                return Err(unresolved_target_error(format!("Element ref {ref_id} is stale")));
+             }
+             // backend_node_id is stale; re-query the accessibility tree below
+         }
+@@ -684,6 +701,7 @@
+ /// Best effort: a node that cannot be scrolled (display:none, detached) will
+ /// fail in DOM.getBoxModel with a clearer error anyway.
+ async fn scroll_node_into_view(client: &CdpClient, session_id: &str, backend_node_id: i64) {
++    crate::rpa_dispatch::viewport_preparation();
+     let _ = client
+         .send_command(
+             "DOM.scrollIntoViewIfNeeded",
+@@ -703,7 +721,7 @@
+     if let Some(ref_id) = parse_ref(selector_or_ref) {
+         let entry = ref_map
+             .get(&ref_id)
+-            .ok_or_else(|| format!("Unknown ref: {}", ref_id))?;
++            .ok_or_else(|| unresolved_target_error(format!("Unknown ref: {}", ref_id)))?;
+ 
+         let effective_session_id =
+             resolve_frame_session(entry.frame_id.as_deref(), session_id, iframe_sessions);
+@@ -730,7 +748,7 @@
+                 }
+             }
+             if !entry.allow_role_fallback {
+-                return Err(format!("Element ref {ref_id} is stale"));
++                return Err(unresolved_target_error(format!("Element ref {ref_id} is stale")));
+             }
+             // backend_node_id is stale; re-query the accessibility tree below
+         }
+@@ -883,10 +901,10 @@
+     iframe_sessions: &HashMap<String, String>,
+ ) -> Result<i64, String> {
+     if nth.is_some() {
+-        return Err(format!(
++        return Err(unresolved_target_error(format!(
+             "Stale ref for role={} name={} cannot be recovered: the snapshot had several matching elements. Run snapshot again and use a fresh ref.",
+             role, name
+-        ));
++        )));
+     }
+     let (ax_params, effective_session_id) =
+         resolve_ax_session(frame_id, session_id, iframe_sessions);
+@@ -913,10 +931,12 @@
+             && extract_ax_string(&node.name) == name
+         {
+             if found.is_some() {
+-                return Err(format!(
++                let message = format!(
+                     "Stale ref for role={} name={} cannot be recovered: several elements now match. Run snapshot again and use a fresh ref.",
+                     role, name
+-                ));
++                );
++                crate::rpa_dispatch::resolution_failure(&message);
++                return Err(message);
+             }
+             found = Some(node);
+         }
+@@ -924,15 +944,15 @@
+ 
+     match found {
+         Some(node) => node.backend_d_o_m_node_id.ok_or_else(|| {
+-            format!(
+-                "AX node has no backendDOMNodeId for role={} name={}",
+-                role, name
+-            )
++            let message = format!("AX node has no backendDOMNodeId for role={} name={}", role, name);
++            crate::rpa_dispatch::resolution_failure(&message);
++            message
+         }),
+-        None => Err(format!(
+-            "Could not locate element with role={} name={}",
+-            role, name
+-        )),
++        None => {
++            let message = format!("Could not locate element with role={} name={}", role, name);
++            crate::rpa_dispatch::resolution_failure(&message);
++            Err(message)
++        },
+     }
+ }
+ 
+@@ -1081,6 +1101,7 @@
+     require_actionable: bool,
+ ) -> Result<(f64, f64), String> {
+     let js = build_selector_js(selector);
++    crate::rpa_dispatch::viewport_preparation();
+ 
+     let result: EvaluateResult = client
+         .send_command_typed(
+@@ -1108,22 +1129,32 @@
+ 
+     match (x, y) {
+         (Some(x), Some(y)) => Ok((x, y)),
++        _ if val.is_null() => Err(unresolved_target_error(format!("Element not found: {}", selector))),
+         _ => Err(format!("Element not found: {}", selector)),
+     }
+ }
+ 
++fn unresolved_target_error(message: String) -> String {
++    crate::rpa_dispatch::resolution_failure(&message);
++    message
++}
++
+ fn intercepted_error(target: &str, blocker: &str) -> String {
+-    format!(
++    let message = format!(
+         "Element '{}' is covered by <{}> at its click point, so the input would land on that element instead. Dismiss or interact with the covering element first (it is often a dialog, banner, or sticky header).",
+         target, blocker
+-    )
++    );
++    crate::rpa_dispatch::actionability_failure(target, &message);
++    message
+ }
+ 
+ fn not_actionable_error(target: &str, reason: &str) -> String {
+-    format!(
++    let message = format!(
+         "Element '{}' is {}, so the click would not reach it",
+         target, reason
+-    )
++    );
++    crate::rpa_dispatch::actionability_failure(target, &message);
++    message
+ }
+ 
+ fn box_model_center(model: &BoxModel) -> (f64, f64) {
+@@ -1764,6 +1795,23 @@
+         );
+     }
+ 
++    #[tokio::test]
++    async fn rpa_actual_ax_resolution_failures_are_typed_and_bound_to_original_ref() {
++        let request = serde_json::json!({"action":"click", "selector":"@e189",
++            "rpaDispatchNonce":"0123456789abcdef0123456789abcdef"});
++        for nodes in [vec![], vec![ax("button", "Cambiar", None, false)],
++                      vec![ax("button", "Cambiar", Some(1), false), ax("button", "Cambiar", Some(2), false)]] {
++            let response = crate::rpa_dispatch::run(&request, true, async {
++                let error = crate::rpa_dispatch::resolving_target_for("@e189", async {
++                    select_unique_node_id(&nodes, "button", "Cambiar").unwrap_err()
++                }).await;
++                serde_json::json!({"success":false,"error":super::super::browser::to_ai_friendly_error(&error)})
++            }).await;
++            assert_eq!(response["data"]["rpa_dispatch_evidence"]["selector"], "@e189");
++            assert_eq!(response["data"]["rpa_dispatch_evidence"]["reason"], "target_not_resolved");
++        }
++    }
++
+     #[test]
+     fn test_parse_ref_at_prefix() {
+         assert_eq!(parse_ref("@e1"), Some("e1".to_string()));
+--- /dev/null
++++ b/cli/src/rpa_dispatch.rs
+@@ -0,0 +1,271 @@
++//! Narrow native actionability provenance, never proof of an unchanged page.
++use std::future::Future;
++use std::sync::{Arc, Mutex};
++use serde_json::{json, Value};
++tokio::task_local! {
++    static TRACE: Arc<Mutex<Trace>>;
++    static RESOLVING_TARGET: bool;
++    static RESOLVING_SELECTOR: String;
++}
++#[derive(Default)]
++struct Trace {
++    unsafe_effect: bool,
++    viewport_scroll_attempted: bool,
++    failure: Option<TargetFailure>,
++}
++enum FailureKind { Actionability, Resolution }
++impl FailureKind {
++    fn reason(&self) -> &'static str {
++        match self { Self::Actionability => "target_not_actionable", Self::Resolution => "target_not_resolved" }
++    }
++}
++struct TargetFailure { selector: String, message: String, kind: FailureKind }
++fn nonce_valid(value: &str) -> bool {
++    value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++}
++fn eligible(cmd: &Value) -> bool {
++    matches!(cmd.get("action").and_then(Value::as_str), Some("click" | "dblclick"))
++        && cmd.get("selector").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
++        && cmd.get("newTab").and_then(Value::as_bool) != Some(true)
++}
++pub fn attach_request_nonce(cmd: &mut Value) {
++    if eligible(cmd) {
++        if let Ok(nonce) = std::env::var("RPA_AGENT_BROWSER_DISPATCH_NONCE") {
++            if nonce_valid(&nonce) { cmd["rpaDispatchNonce"] = json!(nonce); }
++        }
++    }
++}
++fn change(update: impl FnOnce(&mut Trace)) {
++    let _ = TRACE.try_with(|trace| update(&mut trace.lock().unwrap_or_else(|e| e.into_inner())));
++}
++pub fn uncertain() { change(|trace| trace.unsafe_effect = true); }
++pub fn viewport_preparation() { change(|trace| trace.viewport_scroll_attempted = true); }
++/// Called only by native actionability failure constructors. Exact message
++/// retention anchors that typed failure through wrapping; it never classifies
++/// arbitrary error text or page output.
++pub fn actionability_failure(selector: &str, message: &str) {
++    if RESOLVING_TARGET.try_with(|active| *active).unwrap_or(false) {
++        change(|trace| trace.failure = Some(TargetFailure {
++            selector: selector.into(), message: message.into(), kind: FailureKind::Actionability,
++        }));
++    }
++}
++/// Called at native resolution-failure constructors, never by matching prose.
++/// The original selector is retained even when the AX fallback resolves by role/name.
++pub fn resolution_failure(message: &str) {
++    if RESOLVING_TARGET.try_with(|active| *active).unwrap_or(false) {
++        if let Ok(selector) = RESOLVING_SELECTOR.try_with(Clone::clone) {
++            change(|trace| trace.failure = Some(TargetFailure {
++                selector, message: message.into(), kind: FailureKind::Resolution,
++            }));
++        }
++    }
++}
++pub async fn resolving_target_for<F: Future>(selector: &str, future: F) -> F::Output {
++    RESOLVING_SELECTOR.scope(selector.to_owned(), resolving_target(future)).await
++}
++pub async fn resolving_target<F: Future>(future: F) -> F::Output {
++    RESOLVING_TARGET.scope(true, future).await
++}
++/// Failed/cancelled calls, unexpected effects and JavaScript outside the
++/// audited target resolver permanently invalidate this request's evidence.
++pub struct CdpCall { completed: bool, acknowledged_lookup_error_safe: bool }
++impl CdpCall {
++    pub fn begin(method: &str) -> Self {
++        let known_read = matches!(method,
++            "Browser.getVersion" | "Target.getTargets" | "Page.getFrameTree" |
++            "DOM.getFrameOwner" | "DOM.getBoxModel" | "DOM.resolveNode" |
++            "DOM.describeNode" | "DOM.getDocument" | "Accessibility.getFullAXTree" |
++            "Runtime.releaseObject" | "Runtime.releaseObjectGroup");
++        let resolving = RESOLVING_TARGET.try_with(|active| *active).unwrap_or(false);
++        let audited_js = resolving && matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn");
++        let preparation = resolving && method == "DOM.scrollIntoViewIfNeeded";
++        if preparation { viewport_preparation(); }
++        if !known_read && !audited_js && !preparation && !method.starts_with("Input.") { uncertain(); }
++        // Only a correlated, explicit CDP error response to these audited
++        // resolver operations can be accounted for without application input.
++        // The scroll attempt is still disclosed. Missing responses, timeouts,
++        // cancellation, JS errors and arbitrary methods remain uncertain.
++        let acknowledged_lookup_error_safe = resolving && matches!(method,
++            "DOM.getBoxModel" | "DOM.scrollIntoViewIfNeeded");
++        Self { completed: false, acknowledged_lookup_error_safe }
++    }
++    pub fn before_send(method: &str) { if method.starts_with("Input.") { uncertain(); } }
++    pub fn acknowledged_protocol_error(&mut self) {
++        if self.acknowledged_lookup_error_safe { self.completed = true; }
++    }
++    pub fn success(&mut self, result: &Value) {
++        if result.get("exceptionDetails").is_some() { uncertain(); }
++        self.completed = true;
++    }
++}
++impl Drop for CdpCall { fn drop(&mut self) { if !self.completed { uncertain(); } } }
++pub async fn run<F: Future<Output = Value>>(cmd: &Value, native_browser: bool, future: F) -> Value {
++    let nonce = cmd.get("rpaDispatchNonce").and_then(Value::as_str).filter(|v| nonce_valid(v));
++    if !native_browser || !eligible(cmd) || nonce.is_none() { return future.await; }
++    let trace = Arc::new(Mutex::new(Trace::default()));
++    let mut response = TRACE.scope(trace.clone(), future).await;
++    let trace = trace.lock().unwrap_or_else(|e| e.into_inner());
++    let selector = cmd["selector"].as_str().unwrap();
++    let matching_failure = trace.failure.as_ref().is_some_and(|failure|
++        failure.selector == selector && response.get("error").and_then(Value::as_str)
++            == Some(crate::native::browser::to_ai_friendly_error(&failure.message).as_str()));
++    let lifecycle_changed = ["launched", "relaunchedBrowser", "restartedBackground"].iter().any(|name|
++        response.pointer(&format!("/data/lifecycle/{name}")).and_then(Value::as_bool) == Some(true));
++    if response.get("success") == Some(&Value::Bool(false)) && matching_failure && !trace.unsafe_effect && !lifecycle_changed {
++        if !response.get("data").is_some_and(Value::is_object) { response["data"] = json!({}); }
++        response["data"]["rpa_dispatch_evidence"] = json!({
++            "version": 1, "state": "input_not_dispatched", "stage": "before_input",
++            "command": cmd["action"], "selector": selector, "nonce": nonce.unwrap(),
++            "reason": trace.failure.as_ref().unwrap().kind.reason(),
++            "preparation": {"viewport_scroll_attempted": trace.viewport_scroll_attempted},
++        });
++    }
++    response
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn request() -> Value { json!({"action":"click","selector":"@e1","rpaDispatchNonce":"0123456789abcdef0123456789abcdef"}) }
++    async fn typed_failure() -> Value {
++        resolving_target(async {
++            viewport_preparation();
++            let mut call = CdpCall::begin("Runtime.callFunctionOn"); call.success(&json!({}));
++            actionability_failure("@e1", "covered fixture");
++        }).await;
++        json!({"success":false,"error":"covered fixture"})
++    }
++    fn certified(response: &Value) -> bool { response.pointer("/data/rpa_dispatch_evidence").is_some() }
++    #[tokio::test]
++    async fn rpa_typed_actionability_proof_is_bound_and_discloses_preparation() {
++        let out = run(&request(), true, typed_failure()).await;
++        assert!(certified(&out));
++        let proof = &out["data"]["rpa_dispatch_evidence"];
++        assert_eq!(proof["preparation"]["viewport_scroll_attempted"], true);
++        assert_eq!(proof["selector"], "@e1"); assert_eq!(proof["nonce"], request()["rpaDispatchNonce"]);
++    }
++    #[tokio::test]
++    async fn rpa_typed_failure_survives_official_error_formatting() {
++        for selector in ["#timeout", "#intercept", "#hidden"] {
++            let mut cmd = request(); cmd["selector"] = json!(selector);
++            let message = format!("Element '{}' is not visible, so the click would not reach it", selector);
++            let out = run(&cmd, true, async {
++                resolving_target(async { actionability_failure(selector, &message); }).await;
++                json!({"success":false,"error":crate::native::browser::to_ai_friendly_error(&message)})
++            }).await;
++            assert!(certified(&out), "{selector}");
++        }
++    }
++    #[tokio::test]
++    async fn rpa_any_input_including_mouse_move_prevents_certificate() {
++        for method in ["Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText", "Input.dispatchTouchEvent"] {
++            let out = run(&request(), true, async {
++                let mut call = CdpCall::begin(method); CdpCall::before_send(method);
++                call.success(&json!({})); typed_failure().await
++            }).await;
++            assert!(!certified(&out), "{method}");
++        }
++    }
++    #[tokio::test]
++    async fn rpa_unknown_effects_and_failed_or_cancelled_cdp_prevent_certificate() {
++        for method in ["Runtime.evaluate", "Runtime.callFunctionOn", "Target.createTarget", "Page.navigate", "DOM.focus"] {
++            let out = run(&request(), true, async {
++                let mut call = CdpCall::begin(method); call.success(&json!({})); typed_failure().await
++            }).await;
++            assert!(!certified(&out), "{method}");
++        }
++        assert!(!certified(&run(&request(), true, async {
++            { let _failed = CdpCall::begin("DOM.getBoxModel"); } typed_failure().await
++        }).await));
++    }
++    #[tokio::test]
++    async fn rpa_prose_alone_wrong_target_and_replaced_error_never_certify() {
++        assert!(!certified(&run(&request(), true, async { json!({"success":false,"error":"covered fixture"}) }).await));
++        let mut other = request(); other["selector"] = json!("@e2");
++        assert!(!certified(&run(&other, true, typed_failure()).await));
++        assert!(!certified(&run(&request(), true, async { let mut out=typed_failure().await; out["error"]=json!("transport error"); out }).await));
++    }
++    #[tokio::test]
++    async fn rpa_excluded_commands_missing_nonce_and_non_native_backend_fail_closed() {
++        for mutation in [json!({"action":"fill"}),json!({"newTab":true}),json!({"rpaDispatchNonce":null}),json!({"rpaDispatchNonce":"bad"})] {
++            let mut cmd=request(); for(k,v) in mutation.as_object().unwrap(){cmd[k]=v.clone();}
++            assert!(!certified(&run(&cmd,true,typed_failure()).await));
++        }
++        assert!(!certified(&run(&request(),false,typed_failure()).await));
++    }
++    #[tokio::test]
++    async fn rpa_trace_resets_between_commands_and_rejects_js_exceptions() {
++        let first=run(&request(),true,async {
++            resolving_target(async {let mut call=CdpCall::begin("Runtime.evaluate");call.success(&json!({"exceptionDetails":{}}));}).await;
++            typed_failure().await
++        }).await;
++        assert!(!certified(&first)); assert!(certified(&run(&request(),true,typed_failure()).await));
++    }
++    async fn resolution_output() -> Value {
++        resolving_target_for("@e1", async {
++            resolution_failure("Could not locate element with role=button name=Approve");
++        }).await;
++        json!({"success":false,"error":"Could not locate element with role=button name=Approve"})
++    }
++    #[tokio::test]
++    async fn rpa_resolution_proof_preserves_original_ref_and_reason() {
++        let out = run(&request(), true, resolution_output()).await;
++        assert!(certified(&out));
++        assert_eq!(out["data"]["rpa_dispatch_evidence"]["selector"], "@e1");
++        assert_eq!(out["data"]["rpa_dispatch_evidence"]["reason"], "target_not_resolved");
++        let mut other = request(); other["selector"] = json!("@e2");
++        assert!(!certified(&run(&other, true, resolution_output()).await));
++    }
++    #[tokio::test]
++    async fn rpa_only_acknowledged_audited_lookup_errors_can_continue() {
++        for method in ["DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded"] {
++            let out = run(&request(), true, async {
++                resolving_target_for("@e1", async {
++                    if method == "DOM.scrollIntoViewIfNeeded" { viewport_preparation(); }
++                    let mut call = CdpCall::begin(method);
++                    call.acknowledged_protocol_error();
++                }).await;
++                resolution_output().await
++            }).await;
++            assert!(certified(&out), "{method}");
++            assert_eq!(out["data"]["rpa_dispatch_evidence"]["preparation"]["viewport_scroll_attempted"],
++                       method == "DOM.scrollIntoViewIfNeeded");
++        }
++        for method in ["Runtime.evaluate", "Runtime.callFunctionOn", "Input.dispatchMouseEvent", "DOM.focus"] {
++            let out = run(&request(), true, async {
++                resolving_target_for("@e1", async {
++                    let mut call = CdpCall::begin(method);
++                    CdpCall::before_send(method);
++                    call.acknowledged_protocol_error();
++                }).await;
++                resolution_output().await
++            }).await;
++            assert!(!certified(&out), "{method}");
++        }
++        // Same method outside the audited resolver is insufficient.
++        assert!(!certified(&run(&request(), true, async {
++            { let mut call = CdpCall::begin("DOM.getBoxModel"); call.acknowledged_protocol_error(); }
++            resolution_output().await
++        }).await));
++    }
++    #[tokio::test]
++    async fn rpa_resolution_timeout_cancel_or_prior_input_remain_uncertain() {
++        for method in ["DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded"] {
++            let out = run(&request(), true, async {
++                resolving_target_for("@e1", async { let _cancelled = CdpCall::begin(method); }).await;
++                resolution_output().await
++            }).await;
++            assert!(!certified(&out));
++        }
++        assert!(!certified(&run(&request(), true, async {
++            let mut call = CdpCall::begin("Input.dispatchMouseEvent");
++            CdpCall::before_send("Input.dispatchMouseEvent"); call.success(&json!({}));
++            resolution_output().await
++        }).await));
++        assert!(!certified(&run(&request(), true, async {
++            resolution_failure("Could not locate element with role=button name=Approve");
++            json!({"success":false,"error":"Could not locate element with role=button name=Approve"})
++        }).await));
++    }
++
++}
+--- a/cli/src/native/cdp/types.rs
++++ b/cli/src/native/cdp/types.rs
+@@ -64,6 +64,9 @@
+ #[derive(Debug, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct CdpMessage {
++    // Internal provenance; incoming JSON cannot set this flag.
++    #[serde(skip)]
++    pub rpa_protocol_response: bool,
+     pub id: Option<u64>,
+     pub result: Option<Value>,
+     pub error: Option<CdpError>,

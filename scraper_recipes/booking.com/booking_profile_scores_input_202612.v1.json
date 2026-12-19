@@ -1,0 +1,200 @@
+{
+  "recipe_id": "booking_profile_scores_input_202612",
+  "domain": "booking.com",
+  "description": "Literal hotel profiles; browser, sequential 2-second delay, error page yields page_rows error.",
+  "page_type": "list",
+  "item_selector": "body#b2hotelPage",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "hotel_name",
+      "selector": "h1",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "stars",
+      "selector": "[data-testid='rating-stars']",
+      "selector_type": "css",
+      "attribute": "aria-label",
+      "many": false,
+      "join": null,
+      "regex": "(\\d+) estrellas?",
+      "value_map": null,
+      "type": "integer",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_overall",
+      "selector": "[data-testid='review-score-component']",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "^(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_staff",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Personal')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_facilities",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Instalaciones')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_cleanliness",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Limpieza')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_comfort",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Confort')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_value",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Relación calidad-precio')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_location",
+      "selector": "//*[@data-testid='review-subscore' and contains(.,'Ubicación')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "rating_wifi",
+      "selector": "//*[@data-testid='review-subscore' and (contains(.,'WiFi') or contains(.,'Wi-Fi'))]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": ",\\s*(\\d+[,.]\\d+)",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null,
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": "body",
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "hotel_name"
+  ],
+  "empty_marker": null,
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T10:49:04",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/saga-rental-la-latina.es.html"
+    ],
+    "fill_rate_sample": {
+      "hotel_name": 1.0,
+      "stars": 1.0,
+      "rating_overall": 1.0,
+      "rating_staff": 1.0,
+      "rating_facilities": 1.0,
+      "rating_cleanliness": 1.0,
+      "rating_comfort": 1.0,
+      "rating_value": 1.0,
+      "rating_location": 1.0,
+      "rating_wifi": 1.0
+    },
+    "fill_rate_unseen": {
+      "hotel_name": 1.0,
+      "stars": 0.0,
+      "rating_overall": 1.0,
+      "rating_staff": 1.0,
+      "rating_facilities": 1.0,
+      "rating_cleanliness": 1.0,
+      "rating_comfort": 1.0,
+      "rating_value": 1.0,
+      "rating_location": 1.0,
+      "rating_wifi": 1.0
+    }
+  }
+}

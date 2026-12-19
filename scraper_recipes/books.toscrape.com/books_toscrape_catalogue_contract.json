@@ -1,0 +1,129 @@
+{
+  "recipe_id": "books_toscrape_catalogue_contract",
+  "domain": "books.toscrape.com",
+  "description": "Catálogo con texto exacto de precio, disponibilidad visible, rating entero y URL absoluta de detalle; paginas por defecto 1-5 se ejecutan explícitamente por encargo.",
+  "page_type": "list",
+  "item_selector": "article.product_pod",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "product_url",
+      "selector": "h3 a",
+      "selector_type": "css",
+      "attribute": "href",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "url",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "title",
+      "selector": "h3 a",
+      "selector_type": "css",
+      "attribute": "title",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "price_gbp",
+      "selector": "p.price_color",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "£\\s*\\d+\\.\\d{2}",
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "availability",
+      "selector": "p.availability",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "rating_stars",
+      "selector": "p.star-rating",
+      "selector_type": "css",
+      "attribute": "class",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": {
+        "star-rating One": 1,
+        "star-rating Two": 2,
+        "star-rating Three": 3,
+        "star-rating Four": 4,
+        "star-rating Five": 5
+      },
+      "type": "integer",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": {
+    "next_selector": "ul.pager li.next a",
+    "next_selector_type": "css",
+    "url_template": null,
+    "page_param": null,
+    "start": 1,
+    "end": null,
+    "max_pages": 50
+  },
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "product_url"
+  ],
+  "version": 3,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-10T00:32:04",
+    "sample_urls": [
+      "https://books.toscrape.com/",
+      "https://books.toscrape.com/catalogue/page-2.html",
+      "https://books.toscrape.com/catalogue/page-5.html"
+    ],
+    "validation_urls": [
+      "https://books.toscrape.com/catalogue/page-3.html",
+      "https://books.toscrape.com/catalogue/page-4.html"
+    ],
+    "fill_rate_sample": {
+      "product_url": 1.0,
+      "title": 1.0,
+      "price_gbp": 1.0,
+      "availability": 1.0,
+      "rating_stars": 1.0
+    },
+    "fill_rate_unseen": {
+      "product_url": 1.0,
+      "title": 1.0,
+      "price_gbp": 1.0,
+      "availability": 1.0,
+      "rating_stars": 1.0
+    }
+  }
+}

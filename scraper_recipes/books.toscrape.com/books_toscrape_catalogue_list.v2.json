@@ -1,0 +1,111 @@
+{
+  "recipe_id": "books_toscrape_catalogue_list",
+  "domain": "books.toscrape.com",
+  "description": "Catálogo de libros con título, precio, disponibilidad y valoración en estrellas",
+  "page_type": "list",
+  "item_selector": "article.product_pod",
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "titulo",
+      "selector": "h3 a",
+      "selector_type": "css",
+      "attribute": "title",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "precio",
+      "selector": "p.price_color",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "£([0-9]+\\.[0-9]{2})",
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "disponibilidad",
+      "selector": "p.instock.availability",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "valoracion_estrellas",
+      "selector": "p.star-rating",
+      "selector_type": "css",
+      "attribute": "class",
+      "many": false,
+      "join": null,
+      "regex": "star-rating (\\w+)",
+      "value_map": {
+        "One": 1,
+        "Two": 2,
+        "Three": 3,
+        "Four": 4,
+        "Five": 5
+      },
+      "type": "integer",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": {
+    "next_selector": "ul.pager li.next a",
+    "next_selector_type": "css",
+    "url_template": null,
+    "start": 1,
+    "end": null,
+    "max_pages": 50
+  },
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "titulo"
+  ],
+  "version": 2,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T10:37:11",
+    "sample_urls": [
+      "https://books.toscrape.com/catalogue/page-6.html",
+      "https://books.toscrape.com/catalogue/page-7.html"
+    ],
+    "validation_urls": [
+      "https://books.toscrape.com/catalogue/page-8.html",
+      "https://books.toscrape.com/catalogue/page-9.html"
+    ],
+    "fill_rate_sample": {
+      "titulo": 1.0,
+      "precio": 1.0,
+      "disponibilidad": 1.0,
+      "valoracion_estrellas": 1.0
+    },
+    "fill_rate_unseen": {
+      "titulo": 1.0,
+      "precio": 1.0,
+      "disponibilidad": 1.0,
+      "valoracion_estrellas": 1.0
+    }
+  }
+}

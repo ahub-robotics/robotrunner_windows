@@ -1,0 +1,129 @@
+{
+  "recipe_id": "booking_noches_tarifas_empty_20261218",
+  "domain": "booking.com",
+  "description": "",
+  "page_type": "list",
+  "item_selector": "#hprt-table tbody tr[data-block-id][data-hotel-rounded-price]",
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "room_type",
+      "selector": ".hprt-roomtype-link",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "string",
+      "required": true,
+      "default": null,
+      "fill_down": true
+    },
+    {
+      "name": "capacity",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(?:Máximo de personas:\\s*|Capacidad:\\s*de\\s*\\d+\\s*a\\s*)(\\d+)",
+      "value_map": null,
+      "type": "integer",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "price_total",
+      "selector": ":scope",
+      "selector_type": "css",
+      "attribute": "data-hotel-rounded-price",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "number",
+      "required": true,
+      "default": null,
+      "fill_down": false
+    },
+    {
+      "name": "breakfast",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Desayuno incluido)",
+      "value_map": {
+        "Desayuno incluido": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    },
+    {
+      "name": "cancellation_free",
+      "selector": ".hprt-table-cell-conditions",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "(Cancelación gratis)",
+      "value_map": {
+        "Cancelación gratis": "sí"
+      },
+      "type": "string",
+      "required": false,
+      "default": "no",
+      "fill_down": false
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "browser",
+    "wait_selector": "[data-capla-component-boundary*='RoomTableDesktop']",
+    "scroll": false,
+    "max_scrolls": 40,
+    "delay_seconds": 2.0,
+    "concurrency": 1
+  },
+  "url_pattern": null,
+  "key_fields": [],
+  "empty_marker": {
+    "selector": null,
+    "selector_type": "css",
+    "text": "No disponible en nuestra web para tus fechas",
+    "url_pattern": null
+  },
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-18T10:54:53",
+    "sample_urls": [
+      "https://www.booking.com/hotel/es/ganivet.es.html?checkin=2027-01-18&checkout=2027-01-19&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2026-12-22&checkout=2026-12-23&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "validation_urls": [
+      "https://www.booking.com/hotel/es/one-shot-la-latina-madrid.es.html?checkin=2027-06-06&checkout=2027-06-07&group_adults=2&no_rooms=1&selected_currency=EUR",
+      "https://www.booking.com/hotel/es/welcomer-apartments-la-latina.es.html?checkin=2027-01-05&checkout=2027-01-06&group_adults=2&no_rooms=1&selected_currency=EUR"
+    ],
+    "fill_rate_sample": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast": 1.0,
+      "cancellation_free": 1.0
+    },
+    "fill_rate_unseen": {
+      "room_type": 1.0,
+      "capacity": 1.0,
+      "price_total": 1.0,
+      "breakfast": 1.0,
+      "cancellation_free": 1.0
+    }
+  }
+}

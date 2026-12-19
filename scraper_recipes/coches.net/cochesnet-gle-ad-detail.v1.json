@@ -1,0 +1,86 @@
+{
+  "recipe_id": "cochesnet-gle-ad-detail",
+  "domain": "coches.net",
+  "description": "Precio, kilometraje y URL anuncio fichas coches.net con selectores semánticos de página.",
+  "page_type": "detail",
+  "item_selector": null,
+  "item_selector_type": "css",
+  "json_blob": null,
+  "fields": [
+    {
+      "name": "precio",
+      "selector": ".mt-Detail-price-cashContent",
+      "selector_type": "css",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "([\\d.]+)\\s*€",
+      "value_map": null,
+      "type": "number",
+      "required": false,
+      "default": null
+    },
+    {
+      "name": "kilometraje_km",
+      "selector": "//section[@id='features']//li[contains(.,'Kilómetros')]",
+      "selector_type": "xpath",
+      "attribute": "text",
+      "many": false,
+      "join": null,
+      "regex": "Kilómetros\\s*([\\d.]+)",
+      "value_map": null,
+      "type": "integer",
+      "required": false,
+      "default": null
+    },
+    {
+      "name": "url",
+      "selector": "link[rel='canonical']",
+      "selector_type": "css",
+      "attribute": "href",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "url",
+      "required": false,
+      "default": null
+    }
+  ],
+  "pagination": null,
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": null,
+  "key_fields": [
+    "url"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-10T19:22:36",
+    "sample_urls": [
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-250-d-4matic-5p-diesel-2018-en-murcia-71938154-covo.aspx",
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-350-d-4matic-5p-diesel-2018-en-murcia-71640352-covo.aspx",
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-350-d-4matic-5p-diesel-2017-en-murcia-72169407-covo.aspx"
+    ],
+    "validation_urls": [
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-350-d-4matic-5p-diesel-2015-en-madrid-72068816-covo.aspx",
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-500-e-4matic-5p-electrico-hibrido-2018-en-soria-70025072-covo.aspx",
+      "https://www.coches.net/mercedes-benz-clase-gle-gle-350-d-4matic-5p-diesel-2015-en-cantabria-71685288-covo.aspx"
+    ],
+    "fill_rate_sample": {
+      "precio": 1.0,
+      "kilometraje_km": 1.0,
+      "url": 1.0
+    },
+    "fill_rate_unseen": {
+      "precio": 0.667,
+      "kilometraje_km": 0.667,
+      "url": 0.667
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "recipe_id": "webscraper_static_laptops_list",
+  "domain": "webscraper.io",
+  "description": "Listado de portátiles en sitio de e-commerce de prueba",
+  "page_type": "list",
+  "item_selector": "div.card.thumbnail",
+  "item_selector_type": "css",
+  "fields": [
+    {
+      "name": "url",
+      "selector": "a.title",
+      "selector_type": "css",
+      "attribute": "href",
+      "many": false,
+      "join": null,
+      "regex": null,
+      "value_map": null,
+      "type": "url",
+      "required": true,
+      "default": null
+    }
+  ],
+  "pagination": {
+    "next_selector": "#static-pagination li.page-item.active + li.page-item a.page-link",
+    "next_selector_type": "css",
+    "url_template": null,
+    "start": 1,
+    "end": null,
+    "max_pages": 20
+  },
+  "render": {
+    "mode": "http",
+    "wait_selector": null,
+    "scroll": false,
+    "max_scrolls": 40
+  },
+  "url_pattern": "^https://webscraper\\.io/test-sites/e-commerce/static/computers/laptops(?:\\?page=\\d+)?$",
+  "key_fields": [
+    "url"
+  ],
+  "version": 1,
+  "validated": true,
+  "validation": {
+    "validated_at": "2026-12-08T10:33:12",
+    "sample_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/computers/laptops",
+      "https://webscraper.io/test-sites/e-commerce/static/computers/laptops?page=2"
+    ],
+    "validation_urls": [
+      "https://webscraper.io/test-sites/e-commerce/static/computers/laptops?page=3"
+    ],
+    "fill_rate_sample": {
+      "url": 1.0
+    },
+    "fill_rate_unseen": {
+      "url": 1.0
+    }
+  }
+}

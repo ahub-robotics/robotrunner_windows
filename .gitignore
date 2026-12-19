@@ -1,0 +1,25 @@
+# Secretos: nunca al repo (en la máquina del robot van en ~/Robot/rpa-agent.env)
+.env
+.env.*
+*.env
+# Entornos y cachés
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+# Datos de ejecución
+runs/
+outputs/
+logs/
+tests/runs/
+tests/outputs/
+.rpa/
+.rpa-system/
+.ua/
+# Varios
+.DS_Store
+.idea/
+~$*

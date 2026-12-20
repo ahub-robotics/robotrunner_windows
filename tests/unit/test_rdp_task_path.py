@@ -57,3 +57,14 @@ def test_dispatch_exception_is_reported_not_raised():
     server.set_status.assert_called_with("fail")
     messages = " ".join(str(c.args[0]) for c in server.send_log.call_args_list)
     assert "pipe unreachable" in messages
+
+
+def test_setup_uses_robot_runner_python(monkeypatch):
+    runner = pytest.importorskip("executors.runner")
+    monkeypatch.setattr(runner.platform, "system", lambda: "Windows")
+    monkeypatch.setenv("ROBOT_RUNNER_PYTHON", r"C:\Program Files\Python312\python.exe")
+    fake = MagicMock(robot_folder=r"C:\RobotRunner\Robots\R1")
+    commands = runner.Runner.build_setup_commands(fake)
+    assert commands[0] == r'"C:\Program Files\Python312\python.exe" -m venv C:\RobotRunner\Robots\R1\venv'
+    monkeypatch.delenv("ROBOT_RUNNER_PYTHON")
+    assert runner.Runner.build_setup_commands(fake)[0].startswith("python -m venv")

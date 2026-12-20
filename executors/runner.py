@@ -514,8 +514,13 @@ class Runner:
             list[str]: Comandos a ejecutar en orden
         """
         if platform.system() == 'Windows':
+            # Un servicio (LocalSystem) no ve el Python instalado solo para un usuario ni
+            # los cambios de PATH hasta reiniciar: ROBOT_RUNNER_PYTHON fija el intérprete.
+            python = os.environ.get("ROBOT_RUNNER_PYTHON", "").strip() or "python"
+            if " " in python and not python.startswith('"'):
+                python = f'"{python}"'
             return [
-                f"python -m venv {self.robot_folder}\\venv",
+                f"{python} -m venv {self.robot_folder}\\venv",
                 f"{self.robot_folder}\\venv\\Scripts\\activate",
                 f"\"{self.robot_folder}\\venv\\Scripts\\python.exe\" -m pip install -q -r \"{self.robot_folder}\\requirements.txt\""
             ]

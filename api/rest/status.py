@@ -7,7 +7,7 @@ Provides status checking endpoints:
 """
 from flask import Blueprint, jsonify, request
 from api import get_server
-from api.auth import require_token
+from api.auth import require_console_or_token
 from shared.state.state import get_state_manager
 
 
@@ -16,7 +16,7 @@ rest_status_bp = Blueprint('rest_status', __name__)
 
 
 @rest_status_bp.route('/status', methods=['GET'])
-@require_token
+@require_console_or_token
 def get_robot_status():
     """
     GET /status - Obtiene el estado actual del robot.
@@ -75,7 +75,7 @@ def get_robot_status():
 
 
 @rest_status_bp.route('/execution', methods=['GET'])
-@require_token
+@require_console_or_token
 def get_execution_status():
     """
     GET /execution - Obtiene el estado de una ejecución específica.

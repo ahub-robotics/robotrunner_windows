@@ -15,7 +15,7 @@ import traceback
 from datetime import datetime
 from flask import Blueprint, jsonify, request, current_app
 from api import get_server
-from api.auth import require_token
+from api.auth import require_console_or_token
 from api.middleware import REQUEST_LOG_FILE
 from shared.state.state import get_state_manager
 from shared.celery_app.config import celery_app
@@ -36,7 +36,7 @@ def log_to_file(message):
 
 
 @rest_execution_bp.route('/run', methods=['POST'])
-@require_token
+@require_console_or_token
 def run_robot():
     """
     POST /run - Ejecuta una tarea en el robot.
@@ -246,7 +246,7 @@ def run_robot():
 
 
 @rest_execution_bp.route('/stop', methods=['GET'])
-@require_token
+@require_console_or_token
 def stop_robot():
     """
     GET /stop - Detiene la ejecución actual del robot.
@@ -342,7 +342,7 @@ def stop_robot():
 
 
 @rest_execution_bp.route('/pause', methods=['GET'])
-@require_token
+@require_console_or_token
 def pause_robot():
     """
     GET /pause - Pausa la ejecución actual del robot.
@@ -427,7 +427,7 @@ def pause_robot():
 
 
 @rest_execution_bp.route('/resume', methods=['GET'])
-@require_token
+@require_console_or_token
 def resume_robot():
     """
     GET /resume - Reanuda la ejecución pausada del robot.
@@ -508,7 +508,7 @@ def resume_robot():
 
 
 @rest_execution_bp.route('/block', methods=['GET'])
-@require_token
+@require_console_or_token
 def set_robot_status():
     """
     GET /block - Bloquea el robot manualmente.

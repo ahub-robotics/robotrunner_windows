@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+config.json
+ssl/*.pem
+.claude/
+*.log
+*.db
+*.db-shm
+*.db-wal
+node_modules/
+.env

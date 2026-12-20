@@ -1,0 +1,113 @@
+# =============================================================================
+# Robot Runner - Unattended RDP session configuration (EXAMPLE)
+# =============================================================================
+#
+# Copy to one of the locations the service searches, in this order:
+#
+#   1. %ROBOT_RUNNER_RDP_CONFIG%
+#   2. %ProgramData%\RobotRunner\rdp_session.yaml
+#   3. <repo>\config\rdp_session.yaml
+#
+# THIS FILE MUST NEVER CONTAIN A PASSWORD.
+# The loader rejects any key that looks like a secret. Register robot account
+# passwords with the credential store instead:
+#
+#   python tests\manual\register_credentials.py --user "MACHINE\robot01"
+#
+# =============================================================================
+
+rdp:
+  # Full path to the FreeRDP client for Windows.
+  executable: "C:\\Program Files\\FreeRDP\\wfreerdp.exe"
+  # The server connects to itself to create a local, fully licensed session.
+  target: "localhost"
+  port: 3389
+  width: 1920
+  height: 1080
+  color_depth: 32
+  connect_timeout_seconds: 60
+  executor_start_timeout_seconds: 30
+  # verify              - production. FreeRDP validates the host certificate.
+  # tofu                - trust on first use, pinned in FreeRDP's known_hosts.
+  # ignore_development  - DISABLES validation. Requires an explicit opt-in in
+  #                       code (allow_development_certificate_bypass=True) and
+  #                       must never be used in production.
+  certificate_mode: "verify"
+  auto_reconnect: true
+  reconnect_attempts: 2
+  reconnect_backoff_seconds: 5
+  terminate_grace_seconds: 10
+  output_buffer_lines: 400
+  # Extra raw FreeRDP switches. A password switch here is rejected at load time.
+  extra_args: []
+
+sessions:
+  # reuse    - reuse an existing Active/Disconnected session for the robot user
+  # fail     - refuse to run if the user already has a session
+  # recreate - log the existing session off first, then create a fresh one
+  existing_session_policy: "reuse"
+  # keep | disconnect | logoff
+  completion_policy: "logoff"
+  # Never run two UI automations in one desktop; they would fight over focus.
+  one_ui_job_per_session: true
+  session_appear_timeout_seconds: 90
+  session_ready_timeout_seconds: 90
+  poll_interval_seconds: 1
+  # Wait for the shell before launching the robot. Disabling this is the usual
+  # cause of a black desktop and of Chrome's "DevToolsActivePort" failure.
+  require_shell: true
+  shell_process_name: "explorer.exe"
+  session_teardown_timeout_seconds: 45
+  # Safety net: never disconnect or log off a session Robot Runner did not
+  # create. Set to false only if you knowingly want to manage foreign sessions.
+  manage_only_owned_sessions: true
+
+executor:
+  python_executable: "C:\\RobotRunner\\.venv\\Scripts\\python.exe"
+  script: "C:\\RobotRunner\\executor\\executor.py"
+  heartbeat_seconds: 5
+  heartbeat_timeout_seconds: 20
+  default_job_timeout_seconds: 3600
+  # null = use the robot user's profile directory
+  working_directory: null
+  load_user_profile: true
+  max_output_chars: 1000000
+  cancel_grace_seconds: 20
+
+logging:
+  level: "INFO"
+  directory: "C:\\ProgramData\\RobotRunner\\logs"
+  # Mandatory: the loader refuses to start with redaction disabled.
+  redact_secrets: true
+  json_format: true
+  max_bytes: 20971520
+  backup_count: 10
+  console: true
+  event_log: true
+
+credentials:
+  # credential_manager - Windows Credential Manager (recommended)
+  # dpapi              - DPAPI-protected files under `dpapi_directory`
+  backend: "credential_manager"
+  target_prefix: "RobotRunner"
+  dpapi_directory: "C:\\ProgramData\\RobotRunner\\credentials"
+
+state:
+  directory: "C:\\ProgramData\\RobotRunner\\state"
+  lock_directory: "C:\\ProgramData\\RobotRunner\\locks"
+  stale_lock_seconds: 60
+  retention_seconds: 604800
+
+service:
+  name: "RobotRunnerRdp"
+  display_name: "Robot Runner - Unattended RDP Sessions"
+  description: >-
+    Creates and supervises local Remote Desktop sessions so Robot Runner can
+    execute UI automation unattended.
+  control_pipe_name: "RobotRunnerControl"
+  # SDDL aliases allowed on the control pipe, in addition to LocalSystem.
+  # BA = BUILTIN\Administrators. Remove it to restrict control to SYSTEM only.
+  control_allowed_sids:
+    - "BA"
+  max_concurrent_executions: 8
+  shutdown_timeout_seconds: 60

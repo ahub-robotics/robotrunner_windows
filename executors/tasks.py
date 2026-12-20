@@ -7,11 +7,55 @@ Tareas:
     - run_robot_task: Tarea principal que ejecuta un robot
     - cleanup_old_executions: Tarea periódica para limpiar ejecuciones antiguas
 """
+import datetime
+import os
+import subprocess
 import time
 
 from shared.celery_app.config import celery_app
 from shared.config.loader import get_config_data
 from .server import Server
+
+
+# Como servicio de Windows los print() se pierden: los pasos de la ruta RDP se
+# escriben también en este archivo.
+_TASK_LOG = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"),
+                         "RobotRunner", "logs", "tasks.log")
+# Instalar las dependencias de un robot grande (p. ej. LangChain) tarda minutos.
+_SETUP_TIMEOUT_SECONDS = int(os.environ.get("ROBOT_RUNNER_SETUP_TIMEOUT", "1800"))
+
+
+def _task_log(message):
+    line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {message}"
+    print(line)
+    try:
+        os.makedirs(os.path.dirname(_TASK_LOG), exist_ok=True)
+        with open(_TASK_LOG, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _prepare_robot_environment(server):
+    """Crea el venv del robot e instala requirements.txt (en la sesión 0, sin GUI).
+
+    En la ruta normal lo hace Runner.run_robot(); en la ruta RDP el proceso se lanza
+    directamente con venv\\Scripts\\python.exe dentro de la sesión, así que el
+    entorno tiene que existir antes de despachar.
+    """
+    server.send_log("Setting up virtual environment and dependencies")
+    setup_cmd = " && ".join(server.build_setup_commands())
+    _task_log(f"[TASK] setup: {setup_cmd}")
+    try:
+        result = subprocess.run(setup_cmd, shell=True, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
+                                timeout=_SETUP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Setup timeout after {_SETUP_TIMEOUT_SECONDS}s") from exc
+    if result.returncode != 0:
+        tail = (result.stderr or result.stdout or "").strip()[-2000:]
+        raise RuntimeError(f"Setup failed (exit {result.returncode}): {tail}")
+    server.send_log("Environment setup completed successfully")
 
 
 @celery_app.task(bind=True, name='executors.tasks.run_robot_task')
@@ -74,17 +118,35 @@ def run_robot_task(self, data):
             use_rdp = False
 
         if use_rdp:
-            print(f"[TASK] Despachando a sesión RDP desatendida")
-            # Preparar el repositorio en la sesión 0 (no necesita GUI); el
-            # robot en sí se ejecutará dentro de la sesión interactiva.
-            server.set_robot(data)
-            server.send_log("Execution Started (unattended RDP session)")
-            server.copy_repo()
-
-            rdp_result = dispatch_to_rdp_session(
-                server.build_run_argv(), data,
-                timeout_seconds=float(data.get('timeout_seconds') or 3600),
-            )
+            _task_log(f"[TASK] {execution_id}: despachando a sesión RDP desatendida")
+            # Preparar el repositorio y el venv en la sesión 0 (no necesitan GUI);
+            # el robot en sí se ejecutará dentro de la sesión interactiva.
+            try:
+                server.set_robot(data)
+                server.send_log("Execution Started (unattended RDP session)")
+                server.copy_repo()
+                _prepare_robot_environment(server)
+                from executors.rdp_dispatch import resolve_windows_user
+                server.send_log(f"Starting robot in RDP session as {resolve_windows_user(data)}")
+                _task_log(f"[TASK] {execution_id}: enviando al servicio RDP")
+                rdp_result = dispatch_to_rdp_session(
+                    server.build_run_argv(), data,
+                    timeout_seconds=float(data.get('timeout_seconds') or 3600),
+                )
+                _task_log(f"[TASK] {execution_id}: resultado RDP {rdp_result}")
+                if rdp_result.get('status') != 'completed' and rdp_result.get('error'):
+                    server.send_log(f"RDP session: {rdp_result['error']}", "syex")
+            except Exception as rdp_error:
+                # Sin esto la excepción solo llegaba a un print perdido y la consola
+                # dejaba la ejecución en «working» para siempre.
+                import traceback
+                _task_log(f"[TASK] {execution_id}: error en la ruta RDP: {rdp_error}\n"
+                          f"{traceback.format_exc()}")
+                try:
+                    server.send_log(f"RDP execution failed: {rdp_error}", "syex")
+                except Exception:
+                    pass
+                rdp_result = {'status': 'failed', 'exit_code': 1, 'error': str(rdp_error)}
 
             exit_code = int(rdp_result.get('exit_code', 1))
             final_status = 'completed' if rdp_result.get('status') == 'completed' \
@@ -96,6 +158,11 @@ def run_robot_task(self, data):
                 'finished_at': time.time(),
             })
             server.set_execution_result(exit_code)
+            # Igual que Runner.run_robot(): la consola recibe el estado final.
+            try:
+                server.set_status("ok" if exit_code == 0 else "fail")
+            except Exception as status_error:
+                _task_log(f"[TASK] {execution_id}: no se pudo enviar el estado final: {status_error}")
             server.change_status("free", notify_remote=True)
             print(f"[TASK] ✅ Sesión RDP finalizada: {final_status} "
                   f"(exit_code={exit_code})")

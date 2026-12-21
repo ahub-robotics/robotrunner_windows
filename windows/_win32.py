@@ -34,6 +34,13 @@ _IMPORT_ERROR: Optional[str] = None
 
 if IS_WINDOWS:  # pragma: no cover - exercised only on Windows
     try:
+        # pywintypes must be loaded before the other pywin32 extensions: on
+        # some installs (seen on the production VM, pywin32 312 / CPython
+        # 3.12) importing win32api first fails with "DLL load failed ... the
+        # specified procedure could not be found". The service survived only
+        # because something else imported pywintypes first; the executor did
+        # not, and died before connecting to its pipe.
+        import pywintypes  # type: ignore  # noqa: F401
         import win32api  # type: ignore
         import win32event  # type: ignore
         import win32process  # type: ignore
@@ -256,7 +263,11 @@ def enumerate_session_processes(session_id: Optional[int] = None) -> "list[dict[
     """
     require_windows("enumerate_session_processes")
     with translate_errors("WTSEnumerateProcesses"):  # pragma: no cover - Windows only
-        raw = win32ts.WTSEnumerateProcesses(defs.WTS_CURRENT_SERVER_HANDLE, 0, 1)
+        # pywin32 signature: WTSEnumerateProcesses(Server, Version, Reserved).
+        # Version must be 1 and Reserved 0; swapping them fails with
+        # ERROR_INVALID_PARAMETER (87), which hid every session process and
+        # made the shell (explorer.exe) look like it never started.
+        raw = win32ts.WTSEnumerateProcesses(defs.WTS_CURRENT_SERVER_HANDLE, 1, 0)
     processes: list[dict[str, Any]] = []
     for entry in raw:  # pragma: no cover - Windows only
         # pywin32 returns tuples: (SessionId, ProcessId, ProcessName, UserSid)

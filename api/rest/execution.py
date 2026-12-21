@@ -9,6 +9,7 @@ Provides execution control endpoints:
     - GET /block: Block robot manually
 """
 import json
+import re
 import time
 import uuid
 import traceback
@@ -25,8 +26,26 @@ from shared.celery_app.config import celery_app
 rest_execution_bp = Blueprint('rest_execution', __name__)
 
 
+_SECRET_PATTERNS = [
+    (re.compile(r"(?i)\b(Token|Bearer)\s+[A-Za-z0-9._\-]{12,}"), r"\1 ***"),
+    # 'token': '...', "password": "...", license_key=..., etc. (dict repr, JSON o query string)
+    (re.compile(r"""(?i)(['"]?(?:token|git_token|password|passwd|secret|api_key|license_key|authorization)['"]?\s*[:=]\s*['"]?)([^'",\s&}]+)"""),
+     r"\1***"),
+    (re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), "***"),
+]
+
+
+def mask_secrets(message) -> str:
+    """El log de peticiones no debe guardar tokens ni contraseñas en claro."""
+    text = str(message)
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def log_to_file(message):
-    """Helper to log messages to the shared request log file."""
+    """Helper to log messages to the shared request log file (secretos enmascarados)."""
+    message = mask_secrets(message)
     try:
         with open(REQUEST_LOG_FILE, 'a') as f:
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -112,7 +131,7 @@ def run_robot():
                 mimetype='application/json'
             )
 
-        log_msg = f"[ENDPOINT /run] Datos recibidos: {data}"
+        log_msg = f"[ENDPOINT /run] Datos recibidos: {mask_secrets(data)}"
         print(log_msg)
         log_to_file(log_msg)
 
@@ -152,6 +171,20 @@ def run_robot():
 
         # Asegurar que execution_id esté en data para la tarea de Celery
         data['execution_id'] = execution_id
+
+        # Una sola ejecución a la vez: dos se pisan el venv y la sesión de escritorio.
+        from executors.execution_lock import running_execution
+        running = running_execution()
+        if running:
+            log_msg = f"[ENDPOINT /run] Rechazada {execution_id}: máquina ocupada por {running}"
+            print(log_msg)
+            log_to_file(log_msg)
+            return current_app.response_class(
+                response=json.dumps({'message': 'busy', 'running_execution_id': running,
+                                     'execution_id': execution_id}),
+                status=409,
+                mimetype='application/json'
+            )
 
         log_msg = f"[ENDPOINT /run] Execution ID: {execution_id}"
         print(log_msg)

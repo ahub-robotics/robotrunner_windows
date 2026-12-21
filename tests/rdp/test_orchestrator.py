@@ -55,6 +55,11 @@ class FakeSessionManager:
         self.ready_error: Optional[Exception] = None
         self.new_session_error: Optional[Exception] = None
         self.session_vanishes_after: Optional[int] = None
+        #: Sessions whose logoff "times out": they stay listed.
+        self.stuck_sessions: set[int] = set()
+        self.attached: list[int] = []
+        self.attach_error: Optional[Exception] = None
+        self.on_attach = None
         self._get_calls = 0
 
     def list_sessions(self, include_listeners: bool = False):
@@ -104,8 +109,23 @@ class FakeSessionManager:
         self.disconnected.append(int(session_id))
         return True
 
+    def attach_to_console(self, session_id, *, timeout, poll_interval=0.5,
+                          on_poll=None):
+        self.attached.append(int(session_id))
+        if on_poll is not None:
+            on_poll()
+        if self.attach_error is not None:
+            raise self.attach_error
+        if self.on_attach is not None:
+            self.on_attach()
+        return make_session(int(session_id), state=WtsConnectState.ACTIVE,
+                            username="robot01", station="Console")
+
     def logoff(self, session_id, *, wait=True, timeout=None):
         self.logged_off.append(int(session_id))
+        if int(session_id) in self.stuck_sessions:
+            return False
+        self.sessions = [s for s in self.sessions if s.session_id != int(session_id)]
         return True
 
 
@@ -445,6 +465,415 @@ def test_recreate_policy_logs_off_first(harness):
     assert result.status is ExecutionStatus.COMPLETED
     assert harness.sessions.logged_off[0] == 7
     assert harness.rdp.connect_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# close_all_user_sessions
+# ---------------------------------------------------------------------------
+def _enable_close_all(harness):
+    import dataclasses
+
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(
+            harness.manager.config.sessions, close_all_user_sessions=True
+        ),
+    )
+
+
+def _machine_with_other_users(harness):
+    """Session 0, console, listener, two foreign users and a user-less one."""
+    harness.sessions.sessions = [
+        make_session(0, state=WtsConnectState.DISCONNECTED, station="Services"),
+        make_session(1, state=WtsConnectState.CONNECTED, station="Console"),
+        make_session(65536, state=WtsConnectState.LISTEN, station="RDP-Tcp"),
+        make_session(2, state=WtsConnectState.ACTIVE, username="Administrator"),
+        make_session(3, state=WtsConnectState.DISCONNECTED, username="Test2",
+                     domain="OTHERDOMAIN"),
+        make_session(4, state=WtsConnectState.DISCONNECTED),
+    ]
+
+
+def test_close_all_is_off_by_default(harness, caplog):
+    _machine_with_other_users(harness)
+
+    execution, result = run_job(harness)
+
+    assert harness.manager.config.sessions.close_all_user_sessions is False
+    assert result.status is ExecutionStatus.COMPLETED
+    # Only the robot's own session is logged off at completion.
+    assert harness.sessions.logged_off == [5]
+
+
+def test_close_all_logs_off_every_user_session_before_connecting(harness, caplog):
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    connect_seen_with: list = []
+    original_connect = harness.rdp.connect
+
+    def connect(credential):
+        connect_seen_with.append(list(harness.sessions.logged_off))
+        return original_connect(credential)
+
+    harness.rdp.connect = connect
+
+    with caplog.at_level("INFO"):
+        execution, result = run_job(harness, execution_id="exec-close")
+
+    assert result.status is ExecutionStatus.COMPLETED
+    # Both foreign user sessions were closed *before* FreeRDP started ...
+    assert connect_seen_with == [[2, 3]]
+    # ... and nothing else was touched (0, console, listener, user-less).
+    assert harness.sessions.logged_off == [2, 3, 5]
+    closed = [r for r in caplog.records
+              if getattr(r, "event", "") == "session.close_all.logoff"]
+    assert [r.session_id for r in closed] == [2, 3]
+    assert all(getattr(r, "execution_id", None) == "exec-close" for r in closed)
+    # The account names are masked in the log.
+    assert "Administrator" not in caplog.text
+
+
+def test_close_all_also_closes_the_robot_users_old_session(harness):
+    _enable_close_all(harness)
+    old = make_session(7, state=WtsConnectState.ACTIVE, username="robot01")
+    harness.sessions.sessions = [old]
+    # find_reusable_session would have offered it for reuse.
+    harness.sessions.existing = None
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.sessions.logged_off[0] == 7
+    assert harness.rdp.connect_calls == 1
+    assert execution.session_id == 5
+
+
+def test_close_all_fails_without_connecting_when_a_session_will_not_go(harness):
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    harness.sessions.stuck_sessions = {2}
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.error_code == "session_already_in_use"
+    assert harness.rdp.connect_calls == 0
+
+
+def test_close_all_skips_sessions_of_other_in_flight_executions(harness):
+    from types import SimpleNamespace
+
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    other = SimpleNamespace(execution_id="exec-other",
+                            state=SimpleNamespace(
+                                session_id=3, status=ExecutionStatus.RUNNING))
+    harness.manager._executions["exec-other"] = other
+    try:
+        execution, result = run_job(harness, execution_id="exec-mine")
+    finally:
+        harness.manager._executions.pop("exec-other", None)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert 3 not in harness.sessions.logged_off
+    assert harness.sessions.logged_off[0] == 2
+
+
+def test_close_all_closes_sessions_of_finished_executions(harness):
+    from types import SimpleNamespace
+
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    # Kept in the registry after finishing (e.g. completion_policy 'keep').
+    done = SimpleNamespace(execution_id="exec-done", state=SimpleNamespace(
+        session_id=3, status=ExecutionStatus.COMPLETED))
+    harness.manager._executions["exec-done"] = done
+    try:
+        execution, result = run_job(harness, execution_id="exec-mine")
+    finally:
+        harness.manager._executions.pop("exec-done", None)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.sessions.logged_off[:2] == [2, 3]
+
+
+def test_close_all_also_closes_a_logged_on_console(harness):
+    # Requested behaviour: whoever is logged on, the physical console included.
+    _enable_close_all(harness)
+    harness.sessions.sessions = [
+        make_session(0, state=WtsConnectState.DISCONNECTED, station="Services"),
+        make_session(1, state=WtsConnectState.ACTIVE, station="Console",
+                     username="Administrator"),
+    ]
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.sessions.logged_off[0] == 1
+
+
+def test_close_all_honours_the_fail_policy_first(harness):
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    harness.sessions.existing = make_session(
+        7, state=WtsConnectState.ACTIVE, username="robot01"
+    )
+    harness.sessions.sessions.append(harness.sessions.existing)
+
+    execution, result = run_job(harness, existing_session_policy="fail")
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.error_code == "session_already_in_use"
+    assert harness.sessions.logged_off == []
+    assert harness.rdp.connect_calls == 0
+
+
+def test_close_all_skips_a_session_id_recycled_by_another_user(harness):
+    _enable_close_all(harness)
+    admin = make_session(2, state=WtsConnectState.ACTIVE, username="Administrator")
+    stranger = make_session(2, state=WtsConnectState.ACTIVE, username="Someone")
+    calls = {"n": 0}
+    original = harness.sessions.list_sessions
+
+    def list_sessions(include_listeners=False):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [admin]          # the enumeration that picks targets
+        if calls["n"] == 2:
+            return [stranger]       # id 2 was reused before its logoff
+        return original(include_listeners)
+
+    harness.sessions.sessions = []
+    harness.sessions.list_sessions = list_sessions
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert 2 not in harness.sessions.logged_off
+
+
+def test_close_all_wait_can_be_cancelled(harness):
+    import dataclasses
+
+    _enable_close_all(harness)
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(harness.manager.config.sessions,
+                                     session_teardown_timeout_seconds=60),
+    )
+    harness.sessions.sessions = [
+        make_session(2, state=WtsConnectState.ACTIVE, username="Administrator")]
+    harness.sessions.stuck_sessions = {2}
+
+    execution = harness.manager.start_execution(ROBOT, COMMAND, execution_id="exec-c")
+    for _ in range(500):
+        if 2 in harness.sessions.logged_off:
+            break
+        time.sleep(0.01)
+    started = time.monotonic()
+    execution.cancel(reason="operator stop")
+    result = execution.wait(timeout=10)
+
+    assert result.status is ExecutionStatus.CANCELLED
+    assert time.monotonic() - started < 5
+    assert harness.rdp.connect_calls == 0
+
+
+def test_close_all_holds_the_setup_lock_while_creating_the_session(harness):
+    _enable_close_all(harness)
+    held = []
+    original_connect = harness.rdp.connect
+
+    def connect(credential):
+        held.append(harness.manager._session_setup_lock.locked())
+        return original_connect(credential)
+
+    harness.rdp.connect = connect
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert held == [True]
+    assert not harness.manager._session_setup_lock.locked()
+
+
+# ---------------------------------------------------------------------------
+# attach_to_console
+# ---------------------------------------------------------------------------
+def _enable_console(harness):
+    import dataclasses
+
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(
+            harness.manager.config.sessions, attach_to_console=True
+        ),
+    )
+
+
+def test_attach_to_console_is_off_by_default(harness):
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.manager.config.sessions.attach_to_console is False
+    assert harness.sessions.attached == []
+
+
+def test_attach_moves_the_session_before_the_executor_starts(harness):
+    _enable_console(harness)
+    order = []
+    harness.sessions.on_attach = lambda: order.append(
+        ("attach", len(harness.launcher.launched)))
+
+    execution, result = run_job(harness, completion_policy="logoff")
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.sessions.attached == [5]
+    assert order == [("attach", 0)]           # executor not launched yet
+    assert harness.launcher.launched[0]["session_id"] == 5
+    # FreeRDP is released right after tscon ...
+    assert harness.rdp.connection.terminated is True
+    # ... and the completion policy still applies to the session by id.
+    assert 5 in harness.sessions.logged_off
+
+
+def test_a_closed_freerdp_after_attach_is_not_a_failure(harness):
+    _enable_console(harness)
+    # tscon kills the client: it is already dead when the job runs.
+    harness.sessions.on_attach = lambda: setattr(harness.rdp.connection, "alive", False)
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+
+
+def test_attach_failure_fails_the_execution_cleanly(harness):
+    from models.errors import SessionLookupError
+
+    _enable_console(harness)
+    harness.sessions.attach_error = SessionLookupError("tscon failed")
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.FAILED
+    assert harness.launcher.launched == []
+    assert not harness.manager._console_lock.locked()
+
+
+def test_only_one_robot_on_the_console_at_a_time(harness):
+    _enable_console(harness)
+    harness.manager._console_lock.acquire()
+    try:
+        execution, result = run_job(harness)
+    finally:
+        harness.manager._console_lock.release()
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.error_code == "session_already_in_use"
+    assert harness.rdp.connect_calls == 0
+
+
+def test_console_lock_is_released_after_the_job(harness):
+    _enable_console(harness)
+    run_job(harness, execution_id="exec-a")
+    assert not harness.manager._console_lock.locked()
+    execution, result = run_job(harness, execution_id="exec-b")
+    assert result.status is ExecutionStatus.COMPLETED
+
+
+def _enable_settle(harness, seconds, attach=True):
+    import dataclasses
+
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(
+            harness.manager.config.sessions,
+            attach_to_console=attach, console_settle_seconds=seconds,
+        ),
+    )
+
+
+def _spy_settle(harness):
+    """Record each console pause with what had happened when it started."""
+    calls = []
+    started = threading.Event()
+    original = harness.manager._settle_on_console
+
+    def spy(execution, session_id, phase, seconds=None):
+        effective = (harness.manager.config.sessions.console_settle_seconds
+                     if seconds is None else seconds)
+        if effective > 0:
+            calls.append({
+                "phase": phase,
+                "seconds": effective,
+                "launched": len(harness.launcher.launched),
+                "logged_off": list(harness.sessions.logged_off),
+            })
+            started.set()
+        return original(execution, session_id, phase, seconds=seconds)
+
+    harness.manager._settle_on_console = spy
+    return calls, started
+
+
+def test_console_settle_is_off_by_default(harness):
+    _enable_console(harness)
+    calls, _ = _spy_settle(harness)
+
+    execution, result = run_job(harness, completion_policy="logoff")
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.manager.config.sessions.console_settle_seconds == 0
+    assert calls == []
+
+
+def test_console_settle_pauses_before_the_robot_and_before_the_logoff(harness):
+    _enable_settle(harness, 1)
+    calls, _ = _spy_settle(harness)
+
+    started = time.monotonic()
+    execution, result = run_job(harness, completion_policy="logoff")
+    elapsed = time.monotonic() - started
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert [c["phase"] for c in calls] == ["before_robot", "after_robot"]
+    # Before: on the console, executor not launched yet.
+    assert calls[0]["launched"] == 0 and harness.sessions.attached == [5]
+    # After: robot done, session not logged off yet.
+    assert calls[1]["launched"] == 1 and calls[1]["logged_off"] == []
+    assert 5 in harness.sessions.logged_off
+    assert elapsed >= 2.0
+
+
+def test_console_settle_needs_attach_to_console(harness):
+    _enable_settle(harness, 30, attach=False)
+    calls, _ = _spy_settle(harness)
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert calls == []
+    assert harness.sessions.attached == []
+
+
+def test_cancel_during_the_console_settle_stops_promptly(harness):
+    _enable_settle(harness, 60)
+    calls, settle_started = _spy_settle(harness)
+    harness.queue_success()
+    harness.fix_execution_id("exec-1")
+
+    started = time.monotonic()
+    execution = harness.manager.start_execution(
+        ROBOT, COMMAND, execution_id="exec-1", completion_policy="logoff")
+    assert settle_started.wait(timeout=10)
+    execution.cancel(reason="operator stop")
+    result = execution.wait(timeout=15)
+
+    assert time.monotonic() - started < 10
+    assert result.status is ExecutionStatus.CANCELLED
+    assert harness.launcher.launched == []          # the robot never started
+    assert [c["phase"] for c in calls] == ["before_robot"]  # no 2nd pause
+    assert 5 in harness.sessions.logged_off
+    assert not harness.manager._console_lock.locked()
 
 
 # ---------------------------------------------------------------------------

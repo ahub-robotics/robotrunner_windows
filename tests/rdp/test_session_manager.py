@@ -302,3 +302,59 @@ def test_session_zero_guard(manager):
     with pytest.raises(SessionLookupError, match="session 0"):
         manager.assert_not_session_zero(0)
     manager.assert_not_session_zero(3)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# attach_to_console
+# ---------------------------------------------------------------------------
+class _Result:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def _console_manager(fake_clock, runner):
+    return SessionManager(machine_name=MACHINE_NAME, clock=fake_clock,
+                          sleep=fake_clock.sleep, command_runner=runner)
+
+
+def test_attach_to_console_runs_tscon_and_waits_for_the_console(fake_win32, fake_clock):
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        fake_win32.set_sessions([make_session(
+            3, state=WtsConnectState.ACTIVE, username="robot01", station="Console")])
+        return _Result(0)
+
+    fake_win32.set_sessions([make_session(3, state=WtsConnectState.ACTIVE,
+                                          username="robot01")])
+    session = _console_manager(fake_clock, runner).attach_to_console(3, timeout=5)
+
+    assert calls[0][0].lower().endswith("tscon.exe")
+    assert calls[0][1:] == ["3", "/dest:console"]
+    assert session.is_console and session.is_active
+
+
+def test_attach_to_console_reports_a_tscon_error(fake_win32, fake_clock):
+    fake_win32.set_sessions([make_session(3, state=WtsConnectState.ACTIVE,
+                                          username="robot01")])
+    manager = _console_manager(fake_clock, lambda argv, **kw: _Result(1, "", "Access denied"))
+
+    with pytest.raises(SessionLookupError) as info:
+        manager.attach_to_console(3, timeout=5)
+    assert "Access denied" in str(info.value.details)
+
+
+def test_attach_to_console_times_out_if_not_on_the_console(fake_win32, fake_clock):
+    fake_win32.set_sessions([make_session(3, state=WtsConnectState.ACTIVE,
+                                          username="robot01")])
+    manager = _console_manager(fake_clock, lambda argv, **kw: _Result(0))
+
+    with pytest.raises(SessionLookupError):
+        manager.attach_to_console(3, timeout=2, poll_interval=0.5)
+
+
+def test_attach_to_console_refuses_session_zero(fake_win32, fake_clock):
+    manager = _console_manager(fake_clock, lambda argv, **kw: _Result(0))
+    with pytest.raises(SessionLookupError):
+        manager.attach_to_console(0, timeout=1)

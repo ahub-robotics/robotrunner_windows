@@ -187,6 +187,23 @@ class SessionsConfig:
     session_teardown_timeout_seconds: float = 45.0
     #: Never touch sessions Robot Runner did not create or adopt.
     manage_only_owned_sessions: bool = True
+    #: Before opening the robot session, log off EVERY interactive user
+    #: session on the machine (any account, active or disconnected) and wait
+    #: until they are gone. Session 0, listeners, sessions without a user and
+    #: sessions held by another in-flight execution are never touched. Off by
+    #: default: enabling it kicks out anyone logged on, losing unsaved work.
+    close_all_user_sessions: bool = False
+    #: Once the robot session is ready, move it to the physical console with
+    #: ``tscon <id> /dest:console`` so it can be watched (AnyDesk/VNC/the VM
+    #: screen). FreeRDP then disconnects and the session is supervised by id.
+    #: The desktop takes the console's (virtual monitor's) resolution, not
+    #: ``rdp.width``/``rdp.height``. Only one such robot can run at a time.
+    attach_to_console: bool = False
+    #: With ``attach_to_console``: seconds to pause once the session is on the
+    #: console before starting the robot, and again after the robot finishes
+    #: and before the completion policy, so a remote viewer (RustDesk/AnyDesk)
+    #: has time to re-attach to the new console session. Integer, 0-300.
+    console_settle_seconds: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -204,6 +221,25 @@ class SessionsConfig:
         _require_positive(self.session_ready_timeout_seconds,
                           "sessions.session_ready_timeout_seconds")
         _require_positive(self.poll_interval_seconds, "sessions.poll_interval_seconds")
+        if not isinstance(self.attach_to_console, bool):
+            raise ConfigurationError(
+                "sessions.attach_to_console must be true or false",
+                details={"got": repr(self.attach_to_console)},
+            )
+        if (isinstance(self.console_settle_seconds, bool)
+                or not isinstance(self.console_settle_seconds, int)
+                or not 0 <= self.console_settle_seconds <= 300):
+            raise ConfigurationError(
+                "sessions.console_settle_seconds must be an integer between 0 and 300",
+                details={"got": repr(self.console_settle_seconds)},
+            )
+        if not isinstance(self.close_all_user_sessions, bool):
+            # A quoted "false" in YAML would otherwise be truthy and log
+            # everybody off; insist on a real boolean.
+            raise ConfigurationError(
+                "sessions.close_all_user_sessions must be true or false",
+                details={"got": repr(self.close_all_user_sessions)},
+            )
 
 
 @dataclass(frozen=True)

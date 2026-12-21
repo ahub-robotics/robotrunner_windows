@@ -68,3 +68,60 @@ def test_setup_uses_robot_runner_python(monkeypatch):
     assert commands[0] == r'"C:\Program Files\Python312\python.exe" -m venv C:\RobotRunner\Robots\R1\venv'
     monkeypatch.delenv("ROBOT_RUNNER_PYTHON")
     assert runner.Runner.build_setup_commands(fake)[0].startswith("python -m venv")
+
+
+# --------------------------------------------------------------------------- una ejecución a la vez
+
+@pytest.fixture()
+def lock_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROBOT_RUNNER_LOCK_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_execution_lock_is_exclusive_and_reports_holder(lock_dir):
+    lock = pytest.importorskip("executors.execution_lock")
+    assert lock.running_execution() is None
+    with lock.hold("EX1"):
+        assert lock.running_execution() == "EX1"
+        with pytest.raises(lock.ExecutionBusy) as busy:
+            with lock.hold("EX2"):
+                pass
+        assert busy.value.holder == "EX1"
+    assert lock.running_execution() is None
+    with lock.hold("EX3"):
+        assert lock.running_execution() == "EX3"
+
+
+def test_second_task_while_one_runs_is_rejected_without_setup(lock_dir):
+    lock = pytest.importorskip("executors.execution_lock")
+    server = _server()
+    with lock.hold("EX0"):
+        result, run, dispatch = _run(server)
+    assert result["status"] == "failed" and "EX0" in result["error"]
+    run.assert_not_called()
+    dispatch.assert_not_called()
+    server.set_status.assert_called_with("fail")
+    assert any("busy" in str(c.args[0]).lower() for c in server.send_log.call_args_list)
+
+
+def test_rdp_task_marks_machine_running_then_free(lock_dir):
+    server = _server()
+    _run(server)
+    calls = [c for c in server.change_status.call_args_list]
+    assert calls[0].args[0] == "running" and calls[0].kwargs.get("notify_remote") is True
+    assert calls[-1].args[0] == "free"
+    lock = pytest.importorskip("executors.execution_lock")
+    assert lock.running_execution() is None  # liberado al terminar
+
+
+def test_existing_venv_is_not_recreated(tmp_path, monkeypatch):
+    runner = pytest.importorskip("executors.runner")
+    monkeypatch.setattr(runner.platform, "system", lambda: "Windows")
+    monkeypatch.delenv("ROBOT_RUNNER_PYTHON", raising=False)
+    robot = tmp_path / "R1"
+    fake = MagicMock(robot_folder=str(robot))
+    assert "-m venv" in runner.Runner.build_setup_commands(fake)[0]
+    (robot / "venv" / "Scripts").mkdir(parents=True)
+    (robot / "venv" / "Scripts" / "python.exe").write_bytes(b"")
+    commands = runner.Runner.build_setup_commands(fake)
+    assert not any("-m venv" in c for c in commands) and "pip install" in commands[-1]

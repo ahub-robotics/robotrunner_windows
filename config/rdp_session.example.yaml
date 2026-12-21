@@ -62,6 +62,27 @@ sessions:
   # create. Set to false only if you knowingly want to manage foreign sessions.
   manage_only_owned_sessions: true
 
+  # Log off EVERY interactive user session (any account, active or
+  # disconnected) before opening the robot session, and wait until they are
+  # gone. Session 0, listeners and sessions of other running executions are
+  # never touched. WARNING: whoever is logged on loses unsaved work. Useful
+  # without the RDS role, where Windows allows only two concurrent sessions.
+  close_all_user_sessions: false
+
+  # Once the robot session is ready, move it to the physical console
+  # (tscon <id> /dest:console, run as LocalSystem) so it can be watched with
+  # AnyDesk/VNC or on the VM screen. FreeRDP disconnects at that point and the
+  # session is supervised by id. The desktop takes the console's resolution
+  # (the VM's virtual monitor), not rdp.width/height. One robot at a time: a
+  # second execution is rejected with session_already_in_use.
+  attach_to_console: false
+
+  # Only with attach_to_console: seconds to pause after the session reaches
+  # the console and before the robot starts, and again after the robot ends
+  # and before the completion policy (logoff). Gives a remote viewer such as
+  # RustDesk time to reconnect to the new console session. Integer, 0-300.
+  console_settle_seconds: 0
+
 executor:
   python_executable: "C:\\RobotRunner\\.venv\\Scripts\\python.exe"
   script: "C:\\RobotRunner\\executor\\executor.py"

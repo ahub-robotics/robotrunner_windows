@@ -76,9 +76,11 @@ class SessionManager:
         machine_name: Optional[str] = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        command_runner: Optional[Callable[..., Any]] = None,
     ) -> None:
         self._clock = clock
         self._sleep = sleep
+        self._run_command = command_runner
         self._machine_name = machine_name
 
     # -- machine identity --------------------------------------------------
@@ -451,6 +453,57 @@ class SessionManager:
             timeout=timeout,
             accept=lambda s: s is None or s.is_disconnected or not s.has_user,
         )
+
+    def attach_to_console(self, session_id: int, *, timeout: float,
+                          poll_interval: float = 0.5,
+                          on_poll: Optional[Callable[[], None]] = None) -> SessionInfo:
+        """Move a session to the physical console (``tscon <id> /dest:console``).
+
+        Must run as LocalSystem, which needs no password. The RDP client that
+        held the session is disconnected. Returns the session once it is
+        attached to the console and active.
+        """
+        import os
+        import subprocess
+
+        self.assert_not_session_zero(session_id)
+        tscon = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                             "System32", "tscon.exe")
+        runner = self._run_command or subprocess.run
+        logger.info(
+            "attaching session to the console",
+            extra={"event": "session.attach_console", "session_id": session_id},
+        )
+        result = runner([tscon, str(int(session_id)), "/dest:console"],
+                        capture_output=True, text=True, timeout=30, check=False)
+        if getattr(result, "returncode", 1) != 0:
+            raise SessionLookupError(
+                "tscon could not move the session to the console",
+                details={
+                    "session_id": session_id,
+                    "exit_code": getattr(result, "returncode", None),
+                    "output": ((getattr(result, "stdout", "") or "")
+                               + (getattr(result, "stderr", "") or "")).strip()[:500],
+                },
+            )
+        deadline = self._clock() + float(timeout)
+        while True:
+            if on_poll is not None:
+                on_poll()
+            session = self.get_session(session_id)
+            if session is not None and session.is_console and session.is_active:
+                return session
+            if self._clock() >= deadline:
+                raise SessionLookupError(
+                    "the session did not become active on the console in time",
+                    details={
+                        "session_id": session_id,
+                        "timeout_seconds": timeout,
+                        "station": session.station_name if session else None,
+                        "state": session.state.name if session else None,
+                    },
+                )
+            self._sleep(min(poll_interval, max(0.0, deadline - self._clock())))
 
     def logoff(self, session_id: int, *, wait: bool = True,
                timeout: Optional[float] = None) -> bool:

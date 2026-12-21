@@ -58,7 +58,12 @@ def _prepare_robot_environment(server):
     server.send_log("Environment setup completed successfully")
 
 
-@celery_app.task(bind=True, name='executors.tasks.run_robot_task')
+# acks_late=False: el mensaje se confirma al recibirlo. Una ejecución de robot dura a menudo más que
+# el consumer_timeout de RabbitMQ (30 min); con acks_late el broker cerraba el canal del worker a los
+# 30 min y la tarea volvía a la cola para repetirse (sesiones, navegación y correos otra vez).
+# El execution_lock ya impide que se solapen dos ejecuciones.
+@celery_app.task(bind=True, name='executors.tasks.run_robot_task', acks_late=False,
+                 reject_on_worker_lost=False)
 def run_robot_task(self, data):
     """
     Tarea de Celery que ejecuta un robot.
@@ -72,6 +77,28 @@ def run_robot_task(self, data):
     """
     execution_id = data.get('execution_id')
     task_id = self.request.id
+
+    from executors.execution_lock import ExecutionBusy, hold
+    try:
+        with hold(execution_id):
+            return _run_robot_task(self, data, execution_id, task_id)
+    except ExecutionBusy as busy:
+        # /run ya rechaza si hay otra en marcha; esto cubre la carrera entre dos peticiones.
+        _task_log(f"[TASK] {execution_id}: rechazada, máquina ocupada por {busy.holder}")
+        try:
+            server = Server(get_config_data())
+            server.execution_id = execution_id
+            server.set_robot(data)
+            server.send_log(f"Machine busy: execution {busy.holder} is still running on this machine; "
+                            f"this one was not started", "syex")
+            server.set_status("fail")
+        except Exception as report_error:
+            _task_log(f"[TASK] {execution_id}: no se pudo informar del rechazo: {report_error}")
+        return {'execution_id': execution_id, 'task_id': task_id, 'exit_code': 1,
+                'status': 'failed', 'error': str(busy)}
+
+
+def _run_robot_task(self, data, execution_id, task_id):
 
     print(f"[TASK] Iniciando tarea Celery")
     print(f"[TASK] - Task ID: {task_id}")
@@ -119,6 +146,11 @@ def run_robot_task(self, data):
 
         if use_rdp:
             _task_log(f"[TASK] {execution_id}: despachando a sesión RDP desatendida")
+            # La consola debe ver la máquina ocupada durante toda la ejecución.
+            try:
+                server.change_status("running", notify_remote=True, execution_id=execution_id)
+            except Exception as status_error:
+                _task_log(f"[TASK] {execution_id}: no se pudo marcar la máquina como ocupada: {status_error}")
             # Preparar el repositorio y el venv en la sesión 0 (no necesitan GUI);
             # el robot en sí se ejecutará dentro de la sesión interactiva.
             try:

@@ -214,3 +214,44 @@ def test_public_dict_is_serialisable():
 
     assert json.dumps(payload)  # must not raise
     assert payload["rdp"]["certificate_mode"] == "verify"
+
+
+def test_close_all_user_sessions_defaults_to_off():
+    assert SessionsConfig().close_all_user_sessions is False
+
+
+def test_close_all_user_sessions_parses_from_yaml(tmp_path):
+    path = tmp_path / "rdp_session.yaml"
+    path.write_text("sessions:\n  close_all_user_sessions: true\n", encoding="utf-8")
+    assert load_config(str(path)).sessions.close_all_user_sessions is True
+
+
+def test_close_all_user_sessions_rejects_a_quoted_string():
+    with pytest.raises(ConfigurationError):
+        SessionsConfig(close_all_user_sessions="false")
+
+
+def test_attach_to_console_defaults_to_off_and_is_strict():
+    assert SessionsConfig().attach_to_console is False
+    assert SessionsConfig(attach_to_console=True).attach_to_console is True
+    with pytest.raises(ConfigurationError):
+        SessionsConfig(attach_to_console="yes")
+
+
+def test_console_settle_seconds_defaults_to_zero_and_accepts_integers():
+    assert SessionsConfig().console_settle_seconds == 0
+    assert SessionsConfig(console_settle_seconds=30).console_settle_seconds == 30
+    assert SessionsConfig(console_settle_seconds=300).console_settle_seconds == 300
+
+
+@pytest.mark.parametrize("bad", [-1, 301, 1.5, "30", True, None])
+def test_console_settle_seconds_rejects_bad_values(bad):
+    with pytest.raises(ConfigurationError):
+        SessionsConfig(console_settle_seconds=bad)
+
+
+def test_console_settle_seconds_parses_from_yaml(tmp_path):
+    path = tmp_path / "rdp_session.yaml"
+    path.write_text("sessions:\n  attach_to_console: true\n"
+                    "  console_settle_seconds: 30\n", encoding="utf-8")
+    assert load_config(str(path)).sessions.console_settle_seconds == 30

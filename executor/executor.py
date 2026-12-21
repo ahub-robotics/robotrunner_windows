@@ -63,6 +63,7 @@ def current_username() -> str:
     if domain and user:
         return f"{domain}\\{user}"
     try:  # pragma: no cover - Windows only
+        import pywintypes  # type: ignore  # noqa: F401  (load before win32api)
         import win32api  # type: ignore
 
         return str(win32api.GetUserNameEx(2))  # NameSamCompatible

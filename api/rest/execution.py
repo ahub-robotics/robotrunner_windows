@@ -153,6 +153,20 @@ def run_robot():
         # Asegurar que execution_id esté en data para la tarea de Celery
         data['execution_id'] = execution_id
 
+        # Una sola ejecución a la vez: dos se pisan el venv y la sesión de escritorio.
+        from executors.execution_lock import running_execution
+        running = running_execution()
+        if running:
+            log_msg = f"[ENDPOINT /run] Rechazada {execution_id}: máquina ocupada por {running}"
+            print(log_msg)
+            log_to_file(log_msg)
+            return current_app.response_class(
+                response=json.dumps({'message': 'busy', 'running_execution_id': running,
+                                     'execution_id': execution_id}),
+                status=409,
+                mimetype='application/json'
+            )
+
         log_msg = f"[ENDPOINT /run] Execution ID: {execution_id}"
         print(log_msg)
         log_to_file(log_msg)

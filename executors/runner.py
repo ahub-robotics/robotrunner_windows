@@ -519,13 +519,17 @@ class Runner:
             python = os.environ.get("ROBOT_RUNNER_PYTHON", "").strip() or "python"
             if " " in python and not python.startswith('"'):
                 python = f'"{python}"'
-            return [
-                f"{python} -m venv {self.robot_folder}\\venv",
+            # Un venv existente no se recrea: «python -m venv» sobre él reescribe python.exe y falla
+            # (Errno 13) si algún proceso lo está usando; basta con instalar las dependencias.
+            exists = os.path.exists(os.path.join(str(self.robot_folder), "venv", "Scripts", "python.exe"))
+            commands = [] if exists else [f"{python} -m venv {self.robot_folder}\\venv"]
+            return commands + [
                 f"{self.robot_folder}\\venv\\Scripts\\activate",
                 f"\"{self.robot_folder}\\venv\\Scripts\\python.exe\" -m pip install -q -r \"{self.robot_folder}\\requirements.txt\""
             ]
-        return [
-            f"python3 -m venv {self.robot_folder}/venv",
+        exists = os.path.exists(os.path.join(str(self.robot_folder), "venv", "bin", "python3"))
+        commands = [] if exists else [f"python3 -m venv {self.robot_folder}/venv"]
+        return commands + [
             f"{self.robot_folder}/venv/bin/pip3 install -q -r {self.robot_folder}/requirements.txt"
         ]
 

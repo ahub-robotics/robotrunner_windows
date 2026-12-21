@@ -316,3 +316,108 @@ def test_cast_date_formats_per_column():
     with pytest.raises(ValueError, match="date_formats es una lista"):
         validate_task(_task({"operations": [{"name": "c", "op": "cast", "from": [], "columns": {"a": "date"},
                                              "date_formats": "dd/mm/yyyy"}]}))
+
+
+
+# --------------------------------------------------------------------------- headers y reparación
+
+_FILAS = [{"titulo": "A", "precio": 10.5}, {"titulo": "B", "precio": 3.0}]
+
+
+@pytest.mark.parametrize("output", ["doc/t.docx", "doc/t.html"])
+def test_render_table_headers_list_by_position(tmp_path, output):
+    from toolset.reports import read_document_text
+
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": output, "content": [
+        {"type": "table", "table": _FILAS, "columns": ["titulo", "precio"], "headers": ["Título", "Precio (£)"]}]}]}
+    result = run_operations(spec, {}, _config(tmp_path))
+    text = read_document_text(Path(result["d"]["path"]))
+    assert "Título" in text and "Precio (£)" in text and "titulo" not in text
+
+
+def test_render_table_headers_dict_still_works(tmp_path):
+    from toolset.reports import read_document_text
+
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/t.docx", "content": [
+        {"type": "table", "table": _FILAS, "headers": {"precio": "Precio"}}]}]}
+    text = read_document_text(Path(run_operations(spec, {}, _config(tmp_path))["d"]["path"]))
+    assert "Precio" in text and "titulo" in text
+
+
+@pytest.mark.parametrize("headers, message", [
+    (["solo uno"], "headers trae 1 títulos para 2 columnas"),
+    ("Título", "headers debe ser un objeto"),
+])
+def test_render_table_headers_invalid_is_clear_error(tmp_path, headers, message):
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/t.docx", "content": [
+        {"type": "heading", "text": "x"}, {"type": "table", "table": _FILAS, "headers": headers}]}]}
+    with pytest.raises(Exception, match=r"bloque 1 \(table\).*" + message):
+        run_operations(spec, {}, _config(tmp_path))
+    assert not (tmp_path / "doc" / "t.docx").exists()
+
+
+def test_render_malformed_block_is_report_error_not_crash(tmp_path):
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/t.docx", "content": [
+        {"type": "key_values", "items": ["no", "es", "objeto"]}]}]}
+    with pytest.raises(Exception, match=r"bloque 0 \(key_values\) mal formado: AttributeError"):
+        run_operations(spec, {}, _config(tmp_path))
+
+
+class _FakeModel:
+    def __init__(self, reply):
+        self.reply, self.prompts = reply, []
+
+    def invoke(self, messages, config=None):
+        self.prompts.append(messages[0].content)
+        return N(content=self.reply)
+
+
+def _bad_program():
+    return json.dumps({"operations": [{"name": "d", "op": "render_document", "output": "doc/r.docx", "content": [
+        {"type": "table", "table": {"$input": "libros"}, "headers": "Título"}]}]})
+
+
+def _retry_call(previous_error=None):
+    call = _call(_bad_program(), {"libros": _FILAS})
+    if previous_error:
+        from dataclasses import replace
+        call = replace(call, attempt=2, previous_error=previous_error)
+    return call
+
+
+def test_first_attempt_content_error_fails_without_model(tmp_path):
+    model = _FakeModel("{}")
+    result = transform_call(_retry_call(), _config(tmp_path, transform={"repair_model": model}))
+    assert "headers debe ser un objeto" in result[FAILURE_KEY]["message"] and model.prompts == []
+
+
+def test_retry_repairs_program_with_model_and_reruns(tmp_path):
+    fixed = {"operations": [{"name": "d", "op": "render_document", "output": "doc/r.docx", "content": [
+        {"type": "table", "table": {"$input": "libros"}, "headers": {"titulo": "Título"}}]}]}
+    model = _FakeModel("```json\n" + json.dumps(fixed) + "\n```")
+    call = _retry_call({"type": "TaskExecutionError", "message": "headers debe ser un objeto"})
+    result = transform_call(call, _config(tmp_path, transform={"repair_model": model}))
+    assert FAILURE_KEY not in result and Path(result["d"]["path"]).exists()
+    prompt = model.prompts[0]
+    assert "headers debe ser un objeto" in prompt and '"libros"' in prompt and "render_document" in prompt
+    assert "10.5" not in prompt  # la forma de las entradas, no sus valores
+
+
+def test_retry_repair_that_still_fails_reports_both_errors(tmp_path):
+    model = _FakeModel(_bad_program())
+    call = _retry_call({"type": "TaskExecutionError", "message": "x"})
+    result = transform_call(call, _config(tmp_path, transform={"repair_model": model}))
+    failure = result[FAILURE_KEY]
+    assert "el programa corregido también falló" in failure["message"]
+    assert "repaired_program" in failure["evidence"]
+
+
+def test_retry_repair_can_be_disabled_and_bad_reply_keeps_original_error(tmp_path):
+    call = _retry_call({"type": "TaskExecutionError", "message": "x"})
+    off = _FakeModel("{}")
+    result = transform_call(call, _config(tmp_path, transform={"repair_model": off, "model_repair": False}))
+    assert FAILURE_KEY in result and off.prompts == []
+    junk = _FakeModel("no sé")
+    result = transform_call(call, _config(tmp_path, transform={"repair_model": junk}))
+    assert "headers debe ser un objeto" in result[FAILURE_KEY]["message"]
+    assert "no se pudo corregir" in result[FAILURE_KEY]["evidence"]["repair"]

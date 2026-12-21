@@ -12,6 +12,7 @@ marca sin dato falla diciendo cuál, en vez de dejar un hueco en el documento.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime as _dt
 import hashlib
 import html
@@ -85,6 +86,21 @@ def _jinja_error(exc: Exception, template: str) -> ReportError:
 
 # --------------------------------------------------------------------------- bloques
 
+def _table_headers(given: Any, columns: list[str]) -> list[str]:
+    """Títulos de columna: diccionario {columna: título} o lista por posición (o nada)."""
+    if given is None or given == {} or given == []:
+        return [str(c) for c in columns]
+    if isinstance(given, dict):
+        return [str(given.get(c, c)) for c in columns]
+    if isinstance(given, (list, tuple)):
+        if len(given) != len(columns):
+            raise ReportError(f"bloque table: headers trae {len(given)} títulos para {len(columns)} columnas "
+                              f"{columns}; usa una lista con uno por columna o un objeto {{columna: título}}")
+        return [str(h) for h in given]
+    raise ReportError(f"bloque table: headers debe ser un objeto {{columna: título}} o una lista de títulos, "
+                      f"no {type(given).__name__}")
+
+
 def _table_parts(block: dict) -> tuple[list[str], list[str], list[list[Any]]]:
     from toolset.data.tables import from_frame, to_frame
 
@@ -93,7 +109,7 @@ def _table_parts(block: dict) -> tuple[list[str], list[str], list[list[Any]]]:
     missing = [c for c in columns if c not in table["columns"]]
     if missing:
         raise ReportError(f"bloque table: columnas {missing} no existen; disponibles {table['columns']}")
-    headers = [str((block.get("headers") or {}).get(c, c)) for c in columns]
+    headers = _table_headers(block.get("headers"), columns)
     formats = block.get("number_format") or {}
     rows = []
     for record in table["records"]:
@@ -108,6 +124,18 @@ def _table_parts(block: dict) -> tuple[list[str], list[str], list[list[Any]]]:
     return columns, headers, rows
 
 
+@contextmanager
+def _block_errors(position: int, block: dict):
+    """Un bloque mal formado es un error de contenido corregible, no un fallo interno."""
+    try:
+        yield
+    except ReportError as exc:
+        raise ReportError(f"bloque {position} ({block.get('type')}): {exc}") from None
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ReportError(f"bloque {position} ({block.get('type')}) mal formado: {type(exc).__name__}: {exc}. "
+                          f"Claves recibidas: {sorted(map(str, block))}") from None
+
+
 def _check_blocks(content: Any) -> list[dict]:
     if not isinstance(content, list) or not content:
         raise ReportError("content es una lista de bloques {type: ...}")
@@ -120,31 +148,36 @@ def _check_blocks(content: Any) -> list[dict]:
 def blocks_to_html(content: list[dict], title: str | None = None, css: str | None = None) -> str:
     parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title or '')}</title>"
              f"<style>{DEFAULT_CSS}{css or ''}</style></head><body>"]
-    for block in _check_blocks(content):
-        kind = block["type"]
-        if kind == "heading":
-            level = min(max(int(block.get("level", 1)), 1), 3)
-            parts.append(f"<h{level}>{html.escape(str(block.get('text', '')))}</h{level}>")
-        elif kind == "paragraph":
-            parts.append("<p>" + html.escape(str(block.get("text", ""))).replace("\n", "<br/>") + "</p>")
-        elif kind == "list":
-            items = "".join(f"<li>{html.escape(str(i))}</li>" for i in block.get("items") or [])
-            parts.append(f"<{'ol' if block.get('ordered') else 'ul'}>{items}</{'ol' if block.get('ordered') else 'ul'}>")
-        elif kind == "key_values":
-            rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
-                           for k, v in (block.get("items") or {}).items())
-            parts.append(f"<table>{rows}</table>")
-        elif kind == "table":
-            _columns, headers, rows = _table_parts(block)
-            head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
-            body = "".join("<tr>" + "".join(
-                f"<td class='{'num' if isinstance(v, (int, float)) or _looks_numeric(v) else ''}'>"
-                f"{html.escape(str(v))}</td>" for v in row) + "</tr>" for row in rows)
-            parts.append(f"<table repeat='1'><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
-        elif kind == "page_break":
-            parts.append("<pdf:nextpage />")
+    for position, block in enumerate(_check_blocks(content)):
+        with _block_errors(position, block):
+            _html_block(parts, block)
     parts.append("</body></html>")
     return "".join(parts)
+
+
+def _html_block(parts: list[str], block: dict) -> None:
+    kind = block["type"]
+    if kind == "heading":
+        level = min(max(int(block.get("level", 1)), 1), 3)
+        parts.append(f"<h{level}>{html.escape(str(block.get('text', '')))}</h{level}>")
+    elif kind == "paragraph":
+        parts.append("<p>" + html.escape(str(block.get("text", ""))).replace("\n", "<br/>") + "</p>")
+    elif kind == "list":
+        items = "".join(f"<li>{html.escape(str(i))}</li>" for i in block.get("items") or [])
+        parts.append(f"<{'ol' if block.get('ordered') else 'ul'}>{items}</{'ol' if block.get('ordered') else 'ul'}>")
+    elif kind == "key_values":
+        rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
+                       for k, v in (block.get("items") or {}).items())
+        parts.append(f"<table>{rows}</table>")
+    elif kind == "table":
+        _columns, headers, rows = _table_parts(block)
+        head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+        body = "".join("<tr>" + "".join(
+            f"<td class='{'num' if isinstance(v, (int, float)) or _looks_numeric(v) else ''}'>"
+            f"{html.escape(str(v))}</td>" for v in row) + "</tr>" for row in rows)
+        parts.append(f"<table repeat='1'><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+    elif kind == "page_break":
+        parts.append("<pdf:nextpage />")
 
 
 def _looks_numeric(value: Any) -> bool:
@@ -161,38 +194,43 @@ def blocks_to_docx(content: list[dict], path: Path, title: str | None = None) ->
     document = Document()
     if title:
         document.core_properties.title = title
-    for block in _check_blocks(content):
-        kind = block["type"]
-        if kind == "heading":
-            document.add_heading(str(block.get("text", "")), level=min(max(int(block.get("level", 1)), 1), 3))
-        elif kind == "paragraph":
-            document.add_paragraph(str(block.get("text", "")))
-        elif kind == "list":
-            style = "List Number" if block.get("ordered") else "List Bullet"
-            for item in block.get("items") or []:
-                document.add_paragraph(str(item), style=style)
-        elif kind == "key_values":
-            items = list((block.get("items") or {}).items())
-            table = document.add_table(rows=len(items), cols=2)
-            table.style = "Table Grid"
-            for row, (key, value) in zip(table.rows, items):
-                row.cells[0].text, row.cells[1].text = str(key), str(value)
-                row.cells[0].paragraphs[0].runs[0].bold = True
-        elif kind == "table":
-            _columns, headers, rows = _table_parts(block)
-            table = document.add_table(rows=1, cols=len(headers))
-            table.style = "Table Grid"
-            for cell, header in zip(table.rows[0].cells, headers):
-                cell.text = header
-                cell.paragraphs[0].runs[0].bold = True
-            for values in rows:
-                cells = table.add_row().cells
-                for cell, value in zip(cells, values):
-                    cell.text = str(value)
-            document.add_paragraph()
-        elif kind == "page_break":
-            document.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    for position, block in enumerate(_check_blocks(content)):
+        with _block_errors(position, block):
+            _docx_block(document, block, WD_BREAK)
     document.save(str(path))
+
+
+def _docx_block(document: Any, block: dict, WD_BREAK: Any) -> None:
+    kind = block["type"]
+    if kind == "heading":
+        document.add_heading(str(block.get("text", "")), level=min(max(int(block.get("level", 1)), 1), 3))
+    elif kind == "paragraph":
+        document.add_paragraph(str(block.get("text", "")))
+    elif kind == "list":
+        style = "List Number" if block.get("ordered") else "List Bullet"
+        for item in block.get("items") or []:
+            document.add_paragraph(str(item), style=style)
+    elif kind == "key_values":
+        items = list((block.get("items") or {}).items())
+        table = document.add_table(rows=len(items), cols=2)
+        table.style = "Table Grid"
+        for row, (key, value) in zip(table.rows, items):
+            row.cells[0].text, row.cells[1].text = str(key), str(value)
+            row.cells[0].paragraphs[0].runs[0].bold = True
+    elif kind == "table":
+        _columns, headers, rows = _table_parts(block)
+        table = document.add_table(rows=1, cols=len(headers))
+        table.style = "Table Grid"
+        for cell, header in zip(table.rows[0].cells, headers):
+            cell.text = header
+            cell.paragraphs[0].runs[0].bold = True
+        for values in rows:
+            cells = table.add_row().cells
+            for cell, value in zip(cells, values):
+                cell.text = str(value)
+        document.add_paragraph()
+    elif kind == "page_break":
+        document.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
 
 # --------------------------------------------------------------------------- conversores

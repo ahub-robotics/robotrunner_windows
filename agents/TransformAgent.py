@@ -446,9 +446,98 @@ def coerce_to_schema(value: Any, schema: Any) -> Any:
     return value
 
 
-def transform_call(call: AgentCall, config: RunnableConfig) -> Any:
+REPAIR_INSTRUCTIONS = """Eres el reparador del agente transform. Ese agente ejecuta, sin modelo, un programa JSON
+{{"operations": [...]}} y una de sus operaciones ha fallado por cómo está escrita (columnas,
+claves, formatos o bloques del documento). Corrige SOLO lo necesario para que el programa
+funcione: mismo objetivo, mismos name de operación, mismas entradas, mismos archivos de salida y
+mismo "output". No añadas pasos que el programa no tenía ni cambies los datos.
+
+Referencia del agente transform:
+{reference}
+
+PROGRAMA QUE FALLÓ:
+{program}
+
+ERROR:
+{error}
+
+ENTRADAS DISPONIBLES (nombre: forma):
+{inputs}
+
+Responde únicamente con el objeto JSON corregido {{"operations": [...]}} (y "output" si lo tenía),
+sin texto alrededor."""
+
+
+def _shape(value: Any, depth: int = 0) -> Any:
+    """Forma de un dato (claves y tipos), sin sus valores, para orientar la reparación."""
+    if depth > 3:
+        return type(value).__name__
+    if isinstance(value, dict):
+        return {str(k): _shape(v, depth + 1) for k, v in list(value.items())[:30]}
+    if isinstance(value, list):
+        return [_shape(value[0], depth + 1), f"... {len(value)} elementos"] if value else []
+    return type(value).__name__
+
+
+def _repair_model(config: RunnableConfig | None):
+    """Modelo para reparar: el inyectado en configurable.transform.repair_model o el del agente system."""
+    settings = ((config or {}).get("configurable") or {}).get("transform") or {}
+    if settings.get("repair_model") is not None:
+        return settings["repair_model"]
+    from langchain_openrouter import ChatOpenRouter
+
+    from agents.utils.model_config import resolve_agent_model_settings
+
+    chosen = resolve_agent_model_settings(config, "system")
+    return ChatOpenRouter(model=chosen["model"], temperature=0, timeout=round(chosen["timeout_seconds"] * 1000),
+                          model_kwargs={"retries": None})
+
+
+def _json_object(text: str) -> dict:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\n?|```$", "", text).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("la respuesta no contiene un objeto JSON")
+    value = json.loads(text[start:end + 1])
+    if not isinstance(value, dict) or not isinstance(value.get("operations"), list):
+        raise ValueError("el objeto no tiene la lista 'operations'")
+    return value
+
+
+def _repair_and_rerun(call: AgentCall, config: RunnableConfig, owner: str, error: str, failure: dict) -> Any:
+    """Reintento de un programa con un error de contenido: el modelo corrige y se vuelve a ejecutar."""
+    from langchain_core.messages import HumanMessage
+
+    program = call.instructions if isinstance(call.instructions, str) else json.dumps(
+        call.instructions, ensure_ascii=False)
+    prompt = REPAIR_INSTRUCTIONS.format(
+        reference=DESCRIPTION + "\n- " + "\n- ".join(CAPABILITIES),
+        program=program[:16000], error=error[:4000],
+        inputs=json.dumps({name: _shape(value) for name, value in (call.inputs or {}).items()},
+                          ensure_ascii=False)[:6000])
     try:
-        owner = f"{call.run_id}:{call.task_path}"  # sus propios archivos se pueden rehacer al reintentar
+        reply = _repair_model(config).invoke([HumanMessage(content=prompt)], config=config)
+        content = reply.content if hasattr(reply, "content") else reply
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+        repaired = _json_object(str(content))
+    except Exception as exc:  # noqa: BLE001 - sin reparación, el fallo original con su diagnóstico
+        failure[FAILURE_KEY]["evidence"]["repair"] = f"no se pudo corregir el programa: {type(exc).__name__}: {exc}"[:600]
+        return failure
+    try:
+        result = run_operations(repaired, call.inputs, config, owner=owner)
+    except TransformError as again:
+        failure[FAILURE_KEY]["message"] = f"{error} | el programa corregido también falló: {again}"
+        failure[FAILURE_KEY]["evidence"]["repaired_program"] = json.dumps(repaired, ensure_ascii=False)[:4000]
+        return failure
+    return coerce_to_schema(result, getattr(call, "output_schema", None))
+
+
+def transform_call(call: AgentCall, config: RunnableConfig) -> Any:
+    owner = f"{call.run_id}:{call.task_path}"  # sus propios archivos se pueden rehacer al reintentar
+    try:
         result = run_operations(call.instructions, call.inputs, config, owner=owner)
         return coerce_to_schema(result, getattr(call, "output_schema", None))
     except TransformError as exc:
@@ -460,7 +549,13 @@ def transform_call(call: AgentCall, config: RunnableConfig) -> Any:
         settings = ((config or {}).get("configurable") or {}).get("transform") or {}
         # Tablas, SQL y documentos: el agente system no tiene esas herramientas; rehacerlo a mano
         # daría un resultado distinto. El error (columnas disponibles, SQL, plantilla) va tal cual.
-        if settings.get("model_fallback", True) is False or table_ops.is_operation(exc.kind):
+        if table_ops.is_operation(exc.kind):
+            # Error de contenido de una operación (columnas, headers, plantilla…): repetir el mismo
+            # programa daría el mismo error. En un reintento, el modelo corrige las operaciones.
+            if getattr(call, "previous_error", None) and settings.get("model_repair", True) is not False:
+                return _repair_and_rerun(call, config, owner, str(exc), failure)
+            return failure
+        if settings.get("model_fallback", True) is False:
             return failure
         return _fallback(call, config, str(exc))
 
@@ -528,9 +623,7 @@ def _signatures() -> list[str]:
     return lines
 
 
-registry.register(
-    agent_id="transform", agent=transform_call, description=DESCRIPTION,
-    capabilities=["Firmas exactas: argumentos (? = opcional; no inventes otros) -> claves del resultado: "
+CAPABILITIES = ["Firmas exactas: argumentos (? = opcional; no inventes otros) -> claves del resultado: "
                   + "; ".join(_signatures()) + "; op collect -> {" + _result_signature("collect") + "}",
         "op collect: filtrar una lista (where: path + equals/not_equals/in) y extraer campos (fields); "
         "explode: '/puntero' a una lista dentro de cada elemento (p. ej. /outputs/leer/records de cada "
@@ -556,8 +649,9 @@ registry.register(
         "render_document: output .docx|.pdf|.html; template (.docx con marcas Jinja {{ dato }}, o .html) + data, "
         "o content: [{type: heading|paragraph|table|list|key_values|page_break, ...}] (table: {table, columns?, "
         "headers?, number_format?}). Filtros de plantilla: num(decimales) y fecha('%d/%m/%Y')",
-    ],
-)
+    ]
+registry.register(agent_id="transform", agent=transform_call, description=DESCRIPTION,
+                  capabilities=CAPABILITIES)
 
 def _catalog_schemas() -> dict[str, Any]:
     from toolset.system.catalog import CATALOG

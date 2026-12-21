@@ -290,7 +290,7 @@ def run(operation: dict, config: Any, owner: str | None = None) -> Any:
     except FileExistsError as exc:
         raise OperationError(f"el destino ya existe: {exc}. Usa otra ruta u overwrite=true si es un resultado "
                              "anterior de este mismo proceso") from None
-    except (KeyError, ValueError, TypeError) as exc:
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError) as exc:
         raise OperationError(f"{type(exc).__name__}: {exc}") from None
 
 

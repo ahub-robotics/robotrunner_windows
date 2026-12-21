@@ -187,6 +187,12 @@ class SessionsConfig:
     session_teardown_timeout_seconds: float = 45.0
     #: Never touch sessions Robot Runner did not create or adopt.
     manage_only_owned_sessions: bool = True
+    #: Before opening the robot session, log off EVERY interactive user
+    #: session on the machine (any account, active or disconnected) and wait
+    #: until they are gone. Session 0, listeners, sessions without a user and
+    #: sessions held by another in-flight execution are never touched. Off by
+    #: default: enabling it kicks out anyone logged on, losing unsaved work.
+    close_all_user_sessions: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -204,6 +210,13 @@ class SessionsConfig:
         _require_positive(self.session_ready_timeout_seconds,
                           "sessions.session_ready_timeout_seconds")
         _require_positive(self.poll_interval_seconds, "sessions.poll_interval_seconds")
+        if not isinstance(self.close_all_user_sessions, bool):
+            # A quoted "false" in YAML would otherwise be truthy and log
+            # everybody off; insist on a real boolean.
+            raise ConfigurationError(
+                "sessions.close_all_user_sessions must be true or false",
+                details={"got": repr(self.close_all_user_sessions)},
+            )
 
 
 @dataclass(frozen=True)

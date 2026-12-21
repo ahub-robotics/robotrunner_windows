@@ -214,3 +214,18 @@ def test_public_dict_is_serialisable():
 
     assert json.dumps(payload)  # must not raise
     assert payload["rdp"]["certificate_mode"] == "verify"
+
+
+def test_close_all_user_sessions_defaults_to_off():
+    assert SessionsConfig().close_all_user_sessions is False
+
+
+def test_close_all_user_sessions_parses_from_yaml(tmp_path):
+    path = tmp_path / "rdp_session.yaml"
+    path.write_text("sessions:\n  close_all_user_sessions: true\n", encoding="utf-8")
+    assert load_config(str(path)).sessions.close_all_user_sessions is True
+
+
+def test_close_all_user_sessions_rejects_a_quoted_string():
+    with pytest.raises(ConfigurationError):
+        SessionsConfig(close_all_user_sessions="false")

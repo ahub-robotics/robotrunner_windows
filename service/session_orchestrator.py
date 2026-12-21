@@ -591,6 +591,9 @@ class RobotSessionManager:
             request.existing_session_policy
             or self.config.sessions.existing_session_policy
         )
+        if self.config.sessions.close_all_user_sessions:
+            self._close_all_user_sessions(execution)
+
         existing = self.sessions.find_reusable_session(request.windows_user)
 
         if existing is not None:
@@ -638,6 +641,96 @@ class RobotSessionManager:
                 )
 
         return self._create_session(execution)
+
+    def _close_all_user_sessions(self, execution: Execution) -> None:
+        """Log off every interactive user session before opening the robot's.
+
+        Enabled by ``sessions.close_all_user_sessions``. Without the RDS role
+        Windows Server allows only two concurrent sessions, so whoever is
+        logged on (any account, active or disconnected) is logged off and the
+        robot gets a fresh session. Never touched: session 0, the console and
+        RDP listeners, sessions without a user, and sessions that belong to
+        another execution this runner is still running. Blocks until the
+        sessions are gone; raises :class:`SessionAlreadyInUseError` if one
+        refuses to go, rather than starting a session that cannot fit.
+        """
+        request = execution.request
+        teardown = self.config.sessions.session_teardown_timeout_seconds
+        with self._registry_lock:
+            busy = {
+                other.state.session_id
+                for other in self._executions.values()
+                if other.execution_id != execution.execution_id
+                and other.state.session_id is not None
+            }
+
+        targets = [
+            session for session in self.sessions.list_sessions()
+            if not session.is_session_zero
+            and not session.is_listener
+            and session.has_user
+            and session.session_id not in busy
+        ]
+        log_event(
+            logger, "session.close_all.start",
+            "closing every interactive user session before opening the robot session",
+            execution_id=request.execution_id,
+            detail={
+                "count": len(targets),
+                "sessions": [
+                    {"session_id": s.session_id, "user": s.masked_user,
+                     "state": s.state.name}
+                    for s in targets
+                ],
+                "skipped_in_use_by_other_executions": sorted(busy),
+            },
+        )
+
+        stuck: list[int] = []
+        for session in targets:
+            self._check_cancel(execution)
+            log_event(
+                logger, "session.close_all.logoff",
+                "logging off an existing user session",
+                execution_id=request.execution_id,
+                session_id=session.session_id,
+                user=session.masked_user,
+                detail={"state": session.state.name},
+            )
+            try:
+                gone = self.sessions.logoff(session.session_id, timeout=teardown)
+            except RobotRunnerError as exc:
+                # It may have ended on its own between listing and logoff; the
+                # re-check below decides.
+                log_event(
+                    logger, "session.close_all.logoff_error",
+                    "logoff of an existing user session reported an error",
+                    level=logging.WARNING,
+                    execution_id=request.execution_id,
+                    session_id=session.session_id,
+                    detail={"error": str(exc)},
+                )
+                gone = False
+            if not gone:
+                stuck.append(session.session_id)
+
+        if stuck:
+            still_there = {
+                s.session_id for s in self.sessions.list_sessions() if s.has_user
+            }
+            stuck = [sid for sid in stuck if sid in still_there]
+        if stuck:
+            raise SessionAlreadyInUseError(
+                "close_all_user_sessions is enabled but some user sessions did "
+                "not log off in time",
+                details={"session_ids": stuck, "timeout_seconds": teardown},
+            )
+        log_event(
+            logger, "session.close_all.done",
+            "all interactive user sessions are closed",
+            execution_id=request.execution_id,
+            detail={"closed": [s.session_id for s in targets]},
+        )
 
     def _create_session(
         self, execution: Execution, *, reconnect_to: Optional[SessionInfo] = None

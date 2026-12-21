@@ -55,6 +55,8 @@ class FakeSessionManager:
         self.ready_error: Optional[Exception] = None
         self.new_session_error: Optional[Exception] = None
         self.session_vanishes_after: Optional[int] = None
+        #: Sessions whose logoff "times out": they stay listed.
+        self.stuck_sessions: set[int] = set()
         self._get_calls = 0
 
     def list_sessions(self, include_listeners: bool = False):
@@ -106,6 +108,9 @@ class FakeSessionManager:
 
     def logoff(self, session_id, *, wait=True, timeout=None):
         self.logged_off.append(int(session_id))
+        if int(session_id) in self.stuck_sessions:
+            return False
+        self.sessions = [s for s in self.sessions if s.session_id != int(session_id)]
         return True
 
 
@@ -445,6 +450,117 @@ def test_recreate_policy_logs_off_first(harness):
     assert result.status is ExecutionStatus.COMPLETED
     assert harness.sessions.logged_off[0] == 7
     assert harness.rdp.connect_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# close_all_user_sessions
+# ---------------------------------------------------------------------------
+def _enable_close_all(harness):
+    import dataclasses
+
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(
+            harness.manager.config.sessions, close_all_user_sessions=True
+        ),
+    )
+
+
+def _machine_with_other_users(harness):
+    """Session 0, console, listener, two foreign users and a user-less one."""
+    harness.sessions.sessions = [
+        make_session(0, state=WtsConnectState.DISCONNECTED, station="Services"),
+        make_session(1, state=WtsConnectState.CONNECTED, station="Console"),
+        make_session(65536, state=WtsConnectState.LISTEN, station="RDP-Tcp"),
+        make_session(2, state=WtsConnectState.ACTIVE, username="Administrator"),
+        make_session(3, state=WtsConnectState.DISCONNECTED, username="Test2",
+                     domain="OTHERDOMAIN"),
+        make_session(4, state=WtsConnectState.DISCONNECTED),
+    ]
+
+
+def test_close_all_is_off_by_default(harness, caplog):
+    _machine_with_other_users(harness)
+
+    execution, result = run_job(harness)
+
+    assert harness.manager.config.sessions.close_all_user_sessions is False
+    assert result.status is ExecutionStatus.COMPLETED
+    # Only the robot's own session is logged off at completion.
+    assert harness.sessions.logged_off == [5]
+
+
+def test_close_all_logs_off_every_user_session_before_connecting(harness, caplog):
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    connect_seen_with: list = []
+    original_connect = harness.rdp.connect
+
+    def connect(credential):
+        connect_seen_with.append(list(harness.sessions.logged_off))
+        return original_connect(credential)
+
+    harness.rdp.connect = connect
+
+    with caplog.at_level("INFO"):
+        execution, result = run_job(harness, execution_id="exec-close")
+
+    assert result.status is ExecutionStatus.COMPLETED
+    # Both foreign user sessions were closed *before* FreeRDP started ...
+    assert connect_seen_with == [[2, 3]]
+    # ... and nothing else was touched (0, console, listener, user-less).
+    assert harness.sessions.logged_off == [2, 3, 5]
+    closed = [r for r in caplog.records
+              if getattr(r, "event", "") == "session.close_all.logoff"]
+    assert [r.session_id for r in closed] == [2, 3]
+    assert all(getattr(r, "execution_id", None) == "exec-close" for r in closed)
+    # The account names are masked in the log.
+    assert "Administrator" not in caplog.text
+
+
+def test_close_all_also_closes_the_robot_users_old_session(harness):
+    _enable_close_all(harness)
+    old = make_session(7, state=WtsConnectState.ACTIVE, username="robot01")
+    harness.sessions.sessions = [old]
+    # find_reusable_session would have offered it for reuse.
+    harness.sessions.existing = None
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.sessions.logged_off[0] == 7
+    assert harness.rdp.connect_calls == 1
+    assert execution.session_id == 5
+
+
+def test_close_all_fails_without_connecting_when_a_session_will_not_go(harness):
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    harness.sessions.stuck_sessions = {2}
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.error_code == "session_already_in_use"
+    assert harness.rdp.connect_calls == 0
+
+
+def test_close_all_skips_sessions_of_other_in_flight_executions(harness):
+    from types import SimpleNamespace
+
+    _enable_close_all(harness)
+    _machine_with_other_users(harness)
+    other = SimpleNamespace(execution_id="exec-other",
+                            state=SimpleNamespace(session_id=3))
+    harness.manager._executions["exec-other"] = other
+    try:
+        execution, result = run_job(harness, execution_id="exec-mine")
+    finally:
+        harness.manager._executions.pop("exec-other", None)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert 3 not in harness.sessions.logged_off
+    assert harness.sessions.logged_off[0] == 2
 
 
 # ---------------------------------------------------------------------------

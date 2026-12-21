@@ -240,6 +240,9 @@ class ConsoleEventHandler(logging.Handler):
             text = self.format_event(code, data, message)
             if text:
                 self.stream.send(text, level)
+            if code == "TASK_END":
+                for notice in renamed_outputs(data.get("result")):
+                    self.stream.send(notice, "warning")
         except Exception:  # noqa: BLE001 - nunca interfiere con el motor
             pass
 
@@ -276,3 +279,23 @@ class ConsoleEventHandler(logging.Handler):
         if code == "WORKFLOW_ABORTED":
             return f"■ {_short(message, 300)}"
         return _short(message, 500)
+
+
+def renamed_outputs(value: Any, depth: int = 0) -> list[str]:
+    """Avisos de archivos guardados con otro nombre porque el pedido ya existía (saved_to_free_name)."""
+    found: list[str] = []
+    if depth > 4:
+        return found
+    if isinstance(value, dict):
+        if value.get("saved_to_free_name"):
+            requested = value.get("requested_path") or "?"
+            target = value.get("path") or "?"
+            found.append(f"⚠ {requested} ya existía y no se sobrescribió: guardado como {target}")
+        for item in value.values():
+            if isinstance(item, (dict, list)):
+                found.extend(renamed_outputs(item, depth + 1))
+    elif isinstance(value, list):
+        for item in value[:200]:
+            found.extend(renamed_outputs(item, depth + 1))
+    return found
+

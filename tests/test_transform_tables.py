@@ -358,8 +358,8 @@ def test_render_table_headers_invalid_is_clear_error(tmp_path, headers, message)
 
 def test_render_malformed_block_is_report_error_not_crash(tmp_path):
     spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/t.docx", "content": [
-        {"type": "key_values", "items": ["no", "es", "objeto"]}]}]}
-    with pytest.raises(Exception, match=r"bloque 0 \(key_values\) mal formado: AttributeError"):
+        {"type": "heading", "text": "Título", "level": "grande"}]}]}
+    with pytest.raises(Exception, match=r"bloque 0 \(heading\) mal formado: ValueError"):
         run_operations(spec, {}, _config(tmp_path))
 
 
@@ -457,3 +457,51 @@ def test_retry_repair_validates_contract_and_gets_a_second_round(tmp_path):
     assert len(model.prompts) == 2
     assert "CONTRATO DE SALIDA DEL PASO" in model.prompts[0] and '"price"' in model.prompts[0]
     assert "no cumple el contrato de salida" in model.prompts[1]
+
+
+# --------------------------------------------------------------------------- claves de los bloques
+
+@pytest.mark.parametrize("block, message", [
+    ({"type": "key_values", "values": {"Total": 32}}, r"desconocidas \['values'\], faltan \['items'\].*usa items, no values"),
+    ({"type": "key_values", "items": {}}, r"key_values\): items es un objeto no vacío"),
+    ({"type": "list", "items": []}, r"list\): items es una lista no vacía"),
+    ({"type": "paragraph", "text": "  "}, r"paragraph\): text está vacío"),
+    ({"type": "table", "rows": []}, r"usa table, no rows"),
+])
+def test_render_rejects_unknown_keys_and_empty_blocks(tmp_path, block, message):
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/k.docx",
+                            "content": [{"type": "heading", "text": "x"}, block]}]}
+    with pytest.raises(Exception, match=r"bloque 1 .*" + message):
+        run_operations(spec, {}, _config(tmp_path))
+    with pytest.raises(ValueError, match=message):
+        validate_task(_task(spec))
+    assert not (tmp_path / "doc" / "k.docx").exists()
+
+
+def test_plan_check_accepts_references_and_render_checks_them_resolved(tmp_path):
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/r.docx", "content": [
+        {"type": "key_values", "items": {"Total": {"$input": "total"}}},
+        {"type": "key_values", "items": {"$input": "resumen"}}]}]}
+    validate_task(_task(spec, inputs=["total", "resumen"]))
+    with pytest.raises(Exception, match=r"bloque 1 \(key_values\): items es un objeto no vacío"):
+        run_operations(spec, {"total": 32, "resumen": {}}, _config(tmp_path))
+    from toolset.reports import read_document_text
+    result = run_operations(spec, {"total": 32, "resumen": {"Media": 31.72}}, _config(tmp_path))
+    text = read_document_text(Path(result["d"]["path"]))
+    assert "Total" in text and "32" in text and "31.72" in text
+
+
+def test_console_warns_when_output_saved_under_another_name():
+    from toolset.console.live_log import ConsoleEventHandler, renamed_outputs
+
+    result = {"doc": {"path": "C:/r/informe_mystery_2.docx", "requested_path": "C:/r/informe_mystery.docx",
+                      "saved_to_free_name": True}, "otro": {"path": "a.xlsx"}}
+    assert renamed_outputs(result) == ["⚠ C:/r/informe_mystery.docx ya existía y no se sobrescribió: "
+                                       "guardado como C:/r/informe_mystery_2.docx"]
+    sent = []
+    handler = ConsoleEventHandler(N(send=lambda text, level="log": sent.append((text, level))))
+    import logging
+    record = logging.LogRecord("x", logging.INFO, "", 0, "fin", None, None)
+    record.event_code, record.event_data = "TASK_END", {"task_path": "root/informe", "result": result}
+    handler.emit(record)
+    assert sent[0][0].startswith("✔ Paso root/informe") and sent[1] == (renamed_outputs(result)[0], "warning")

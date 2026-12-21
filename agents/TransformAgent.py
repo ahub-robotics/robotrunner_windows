@@ -697,8 +697,9 @@ CAPABILITIES = ["Firmas exactas: argumentos (? = opcional; no inventes otros) ->
         "sql_query/sql_execute: connection = 'secret:env/DB_...' (URL en .env), nombre configurado o "
         "'sqlite:///archivo.db'; nunca una URL con credenciales. Una sola sentencia con parámetros :nombre en params",
         "render_document: output .docx|.pdf|.html; template (.docx con marcas Jinja {{ dato }}, o .html) + data, "
-        "o content: [{type: heading|paragraph|table|list|key_values|page_break, ...}] (table: {table, columns?, "
-        "headers?, number_format?}). Filtros de plantilla: num(decimales) y fecha('%d/%m/%Y')",
+        "o content: [{type: heading|paragraph|table|list|key_values|page_break, ...}] con estas claves y ninguna otra: "
+        "heading {text, level?}; paragraph {text}; table {table, columns?, headers? (lista o {columna: título}), "
+        "number_format?}; list {items: [textos], ordered?}; key_values {items: {etiqueta: valor}}; page_break {}. Filtros de plantilla: num(decimales) y fecha('%d/%m/%Y')",
     ]
 registry.register(agent_id="transform", agent=transform_call, description=DESCRIPTION,
                   capabilities=CAPABILITIES)

@@ -25,6 +25,18 @@ from typing import Any, Callable
 
 FORMATS = ("docx", "pdf", "html")
 BLOCK_TYPES = ("heading", "paragraph", "table", "list", "key_values", "page_break")
+# Claves de cada bloque: (obligatorias, opcionales). "type" va siempre.
+BLOCK_KEYS = {
+    "heading": ({"text"}, {"level"}),
+    "paragraph": ({"text"}, set()),
+    "table": ({"table"}, {"columns", "headers", "number_format"}),
+    "list": ({"items"}, {"ordered"}),
+    "key_values": ({"items"}, set()),
+    "page_break": (set(), set()),
+}
+# Confusiones habituales: clave usada -> clave correcta, para que el error diga qué escribir.
+_KEY_HINTS = {"values": "items", "data": "items", "rows": "table", "content": "text", "title": "text",
+              "elements": "items", "pairs": "items", "body": "text"}
 DEFAULT_CSS = """
 @page { size: a4 portrait; margin: 2cm; }
 body { font-family: Helvetica; font-size: 10pt; color: #222; }
@@ -136,13 +148,56 @@ def _block_errors(position: int, block: dict):
                           f"Claves recibidas: {sorted(map(str, block))}") from None
 
 
+def _is_reference(value: Any) -> bool:
+    return isinstance(value, dict) and ("$input" in value or "$op" in value or "$template" in value)
+
+
+def check_block_shape(position: int, block: Any, *, resolved: bool = True) -> None:
+    """Claves de un bloque y que no esté vacío. Con resolved=False (al planificar) los valores que
+    son referencias ($input/$op) no se juzgan: solo las claves y los valores literales."""
+    if not isinstance(block, dict) or block.get("type") not in BLOCK_TYPES:
+        raise ReportError(f"bloque {position}: type debe ser uno de {list(BLOCK_TYPES)}")
+    kind = block["type"]
+    required, optional = BLOCK_KEYS[kind]
+    keys = set(block) - {"type"}
+    unknown, missing = sorted(keys - required - optional), sorted(required - keys)
+    if unknown or missing:
+        hints = [f"usa {_KEY_HINTS[k]}, no {k}" for k in unknown if _KEY_HINTS.get(k) in required | optional]
+        raise ReportError(f"bloque {position} ({kind}): admite {sorted(required)} (obligatorias) y "
+                          f"{sorted(optional)}; desconocidas {unknown}, faltan {missing}"
+                          + (f" ({'; '.join(hints)})" if hints else ""))
+
+    def literal(key: str) -> bool:
+        return key in block and (resolved or not _is_reference(block[key]))
+
+    if kind in ("heading", "paragraph") and literal("text") and not str(block["text"] or "").strip():
+        raise ReportError(f"bloque {position} ({kind}): text está vacío")
+    if kind == "list" and literal("items"):
+        items = block["items"]
+        if not isinstance(items, list) or not items:
+            raise ReportError(f"bloque {position} (list): items es una lista no vacía de textos")
+    if kind == "key_values" and literal("items"):
+        items = block["items"]
+        if not isinstance(items, dict) or not items:
+            raise ReportError(f"bloque {position} (key_values): items es un objeto no vacío {{etiqueta: valor}}")
+
+
 def _check_blocks(content: Any) -> list[dict]:
     if not isinstance(content, list) or not content:
         raise ReportError("content es una lista de bloques {type: ...}")
     for position, block in enumerate(content):
-        if not isinstance(block, dict) or block.get("type") not in BLOCK_TYPES:
-            raise ReportError(f"bloque {position}: type debe ser uno de {list(BLOCK_TYPES)}")
+        check_block_shape(position, block)
     return content
+
+
+def check_content(content: Any) -> None:
+    """Comprobación al planificar: content literal (los valores pueden ser referencias)."""
+    if _is_reference(content):
+        return
+    if not isinstance(content, list) or not content:
+        raise ReportError("content es una lista no vacía de bloques {type: ...}")
+    for position, block in enumerate(content):
+        check_block_shape(position, block, resolved=False)
 
 
 def blocks_to_html(content: list[dict], title: str | None = None, css: str | None = None) -> str:

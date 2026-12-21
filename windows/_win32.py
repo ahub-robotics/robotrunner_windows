@@ -34,6 +34,13 @@ _IMPORT_ERROR: Optional[str] = None
 
 if IS_WINDOWS:  # pragma: no cover - exercised only on Windows
     try:
+        # pywintypes must be loaded before the other pywin32 extensions: on
+        # some installs (seen on the production VM, pywin32 312 / CPython
+        # 3.12) importing win32api first fails with "DLL load failed ... the
+        # specified procedure could not be found". The service survived only
+        # because something else imported pywintypes first; the executor did
+        # not, and died before connecting to its pipe.
+        import pywintypes  # type: ignore  # noqa: F401
         import win32api  # type: ignore
         import win32event  # type: ignore
         import win32process  # type: ignore

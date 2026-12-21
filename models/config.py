@@ -193,6 +193,12 @@ class SessionsConfig:
     #: sessions held by another in-flight execution are never touched. Off by
     #: default: enabling it kicks out anyone logged on, losing unsaved work.
     close_all_user_sessions: bool = False
+    #: Once the robot session is ready, move it to the physical console with
+    #: ``tscon <id> /dest:console`` so it can be watched (AnyDesk/VNC/the VM
+    #: screen). FreeRDP then disconnects and the session is supervised by id.
+    #: The desktop takes the console's (virtual monitor's) resolution, not
+    #: ``rdp.width``/``rdp.height``. Only one such robot can run at a time.
+    attach_to_console: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -210,6 +216,11 @@ class SessionsConfig:
         _require_positive(self.session_ready_timeout_seconds,
                           "sessions.session_ready_timeout_seconds")
         _require_positive(self.poll_interval_seconds, "sessions.poll_interval_seconds")
+        if not isinstance(self.attach_to_console, bool):
+            raise ConfigurationError(
+                "sessions.attach_to_console must be true or false",
+                details={"got": repr(self.attach_to_console)},
+            )
         if not isinstance(self.close_all_user_sessions, bool):
             # A quoted "false" in YAML would otherwise be truthy and log
             # everybody off; insist on a real boolean.

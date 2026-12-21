@@ -229,3 +229,10 @@ def test_close_all_user_sessions_parses_from_yaml(tmp_path):
 def test_close_all_user_sessions_rejects_a_quoted_string():
     with pytest.raises(ConfigurationError):
         SessionsConfig(close_all_user_sessions="false")
+
+
+def test_attach_to_console_defaults_to_off_and_is_strict():
+    assert SessionsConfig().attach_to_console is False
+    assert SessionsConfig(attach_to_console=True).attach_to_console is True
+    with pytest.raises(ConfigurationError):
+        SessionsConfig(attach_to_console="yes")

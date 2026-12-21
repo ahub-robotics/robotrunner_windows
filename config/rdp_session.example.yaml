@@ -69,6 +69,14 @@ sessions:
   # without the RDS role, where Windows allows only two concurrent sessions.
   close_all_user_sessions: false
 
+  # Once the robot session is ready, move it to the physical console
+  # (tscon <id> /dest:console, run as LocalSystem) so it can be watched with
+  # AnyDesk/VNC or on the VM screen. FreeRDP disconnects at that point and the
+  # session is supervised by id. The desktop takes the console's resolution
+  # (the VM's virtual monitor), not rdp.width/height. One robot at a time: a
+  # second execution is rejected with session_already_in_use.
+  attach_to_console: false
+
 executor:
   python_executable: "C:\\RobotRunner\\.venv\\Scripts\\python.exe"
   script: "C:\\RobotRunner\\executor\\executor.py"

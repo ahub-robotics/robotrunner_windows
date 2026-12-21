@@ -199,6 +199,8 @@ class RobotSessionManager:
         #: robot accounts, so one execution cannot log off a session another
         #: one is still setting up (sessions.close_all_user_sessions).
         self._session_setup_lock = threading.Lock()
+        #: There is a single physical console: one attached robot at a time.
+        self._console_lock = threading.Lock()
         self._shutdown = threading.Event()
         self._concurrency = threading.Semaphore(
             config.service.max_concurrent_executions
@@ -503,6 +505,7 @@ class RobotSessionManager:
         endpoint: Optional[Any] = None
         launched: Optional[Any] = None
         session_lock_context: Optional[Any] = None
+        console_held = False
 
         # Step 2: validate.
         state.touch(ExecutionStatus.VALIDATING)
@@ -511,6 +514,17 @@ class RobotSessionManager:
         self._check_cancel(execution)
 
         try:
+            if sessions_config.attach_to_console:
+                # Reject up front rather than queueing behind a job that may
+                # run for an hour; the console can show only one desktop.
+                if not self._console_lock.acquire(blocking=False):
+                    raise SessionAlreadyInUseError(
+                        "another robot is already running on the console "
+                        "(sessions.attach_to_console allows one at a time)",
+                        details={"execution_id": request.execution_id},
+                    )
+                console_held = True
+
             # Steps 4-5: enumerate and apply the existing-session policy.
             state.touch(ExecutionStatus.RESOLVING_SESSION)
             self._state_store.save(state)
@@ -545,6 +559,10 @@ class RobotSessionManager:
                 on_poll=lambda: self._poll_guard(execution, rdp_manager, connection),
             )
 
+            if sessions_config.attach_to_console:
+                connection = self._attach_to_console(
+                    execution, session, rdp_manager, connection)
+
             # Steps 10-11: launch the executor and shake hands over the pipe.
             self._check_cancel(execution)
             state.touch(ExecutionStatus.STARTING_EXECUTOR)
@@ -563,6 +581,47 @@ class RobotSessionManager:
             # Step 15: clean up processes, handles, pipes and secrets.
             self._teardown(execution, endpoint, pipe_server, launched,
                            connection, rdp_manager, session_lock_context)
+            if console_held:
+                self._console_lock.release()
+
+    def _attach_to_console(self, execution: Execution, session: SessionInfo,
+                           rdp_manager: Optional[Any],
+                           connection: Optional[Any]) -> Optional[Any]:
+        """Move the ready session to the physical console.
+
+        Returns the FreeRDP connection to keep supervising, which is ``None``
+        afterwards: tscon disconnects the client, so from here on the session
+        is watched by id only and a closed FreeRDP is not a failure.
+        """
+        request = execution.request
+        sessions_config = self.config.sessions
+        self._check_cancel(execution)
+        attached = self.sessions.attach_to_console(
+            session.session_id,
+            timeout=sessions_config.session_appear_timeout_seconds,
+            poll_interval=sessions_config.poll_interval_seconds,
+            on_poll=lambda: self._check_cancel(execution),
+        )
+        log_event(
+            logger, "session.attached_to_console",
+            "the robot session is now on the physical console",
+            execution_id=request.execution_id,
+            session_id=session.session_id,
+            user=attached.masked_user,
+            detail={"station": attached.station_name, "state": attached.state.name},
+        )
+        if connection is not None:
+            try:
+                connection.terminate(
+                    grace_seconds=self.config.rdp.terminate_grace_seconds)
+            except Exception:  # noqa: BLE001 - it is expected to be gone already
+                pass
+            finally:
+                self._safely(connection.close)
+        for attribute in ("_rdp_connection",):
+            if hasattr(execution, attribute):
+                setattr(execution, attribute, None)
+        return None
 
     # -- step 2 ------------------------------------------------------------
     def _validate_request(self, request: ExecutionRequest) -> None:

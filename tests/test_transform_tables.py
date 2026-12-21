@@ -421,3 +421,39 @@ def test_retry_repair_can_be_disabled_and_bad_reply_keeps_original_error(tmp_pat
     result = transform_call(call, _config(tmp_path, transform={"repair_model": junk}))
     assert "headers debe ser un objeto" in result[FAILURE_KEY]["message"]
     assert "no se pudo corregir" in result[FAILURE_KEY]["evidence"]["repair"]
+
+
+class _SequenceModel(_FakeModel):
+    def __init__(self, replies):
+        super().__init__(None)
+        self.replies = list(replies)
+
+    def invoke(self, messages, config=None):
+        self.prompts.append(messages[0].content)
+        return N(content=self.replies.pop(0))
+
+
+def test_retry_repair_validates_contract_and_gets_a_second_round(tmp_path):
+    from dataclasses import replace
+
+    schema = {"type": "object", "properties": [{"name": "libros", "schema": {"type": "object", "properties": [
+        {"name": "records", "schema": {"type": "array", "items": {"type": "object", "properties": [
+            {"name": "price", "schema": {"type": "number"}}]}}}]}}]}
+    bad = {"operations": [{"name": "libros", "op": "cast", "from": {"$input": "filas"},
+                           "columns": {"price": "float"}}]}
+    no_contract = {"operations": [{"name": "libros", "op": "cast", "from": {"$input": "filas"},
+                                   "columns": {"precio": "float"}}]}
+    fixed = {"operations": [{"name": "r", "op": "select", "from": {"$input": "filas"},
+                             "columns": {"price": "precio"}},
+                            {"name": "libros", "op": "cast", "from": {"$op": "r"}, "columns": {"price": "float"}}],
+             "output": ["libros"]}
+    call = replace(_call(json.dumps(bad), {"filas": [{"precio": "10.5"}, {"precio": "3"}]}),
+                   attempt=2, previous_error={"message": "no existen las columnas ['price']"},
+                   output_schema=schema)
+    model = _SequenceModel([json.dumps(no_contract), json.dumps(fixed)])
+    result = transform_call(call, _config(tmp_path, transform={"repair_model": model}))
+    assert FAILURE_KEY not in result, result
+    assert [r["price"] for r in result["libros"]["records"]] == [10.5, 3.0]
+    assert len(model.prompts) == 2
+    assert "CONTRATO DE SALIDA DEL PASO" in model.prompts[0] and '"price"' in model.prompts[0]
+    assert "no cumple el contrato de salida" in model.prompts[1]

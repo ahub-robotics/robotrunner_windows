@@ -451,6 +451,8 @@ REPAIR_INSTRUCTIONS = """Eres el reparador del agente transform. Ese agente ejec
 claves, formatos o bloques del documento). Corrige SOLO lo necesario para que el programa
 funcione: mismo objetivo, mismos name de operación, mismas entradas, mismos archivos de salida y
 mismo "output". No añadas pasos que el programa no tenía ni cambies los datos.
+Si el contrato de salida pide nombres de columna o de campo distintos de los que traen las
+entradas, conserva los del contrato y adapta las entradas (p. ej. renombrándolas con select).
 
 Referencia del agente transform:
 {reference}
@@ -464,7 +466,7 @@ ERROR:
 ENTRADAS DISPONIBLES (nombre: forma):
 {inputs}
 
-Responde únicamente con el objeto JSON corregido {{"operations": [...]}} (y "output" si lo tenía),
+{contract}Responde únicamente con el objeto JSON corregido {{"operations": [...]}} (y "output" si lo tenía),
 sin texto alrededor."""
 
 
@@ -506,33 +508,81 @@ def _json_object(text: str) -> dict:
     return value
 
 
+REPAIR_ROUNDS = 2
+
+
+def _contract_text(call: AgentCall) -> str:
+    schema = getattr(call, "output_schema", None)
+    if schema is None:
+        return ""
+    from models.output_schema import OutputSchema
+
+    try:
+        rendered = OutputSchema.model_validate(schema).to_json_schema()
+    except Exception:  # noqa: BLE001 - sin esquema legible, la reparación sigue sin él
+        return ""
+    return ("CONTRATO DE SALIDA DEL PASO (JSON Schema; el resultado del programa debe cumplirlo con "
+            "estos nombres exactos):\n" + json.dumps(rendered, ensure_ascii=False)[:6000] + "\n\n")
+
+
+def _check_contract(call: AgentCall, value: Any) -> Any:
+    """Valida contra el contrato del paso; ValueError con el motivo si no lo cumple."""
+    from orchestration.executor.data import validate_output
+
+    return validate_output(value, getattr(call, "output_type", "object") or "object",
+                           getattr(call, "output_schema", None))
+
+
 def _repair_and_rerun(call: AgentCall, config: RunnableConfig, owner: str, error: str, failure: dict) -> Any:
-    """Reintento de un programa con un error de contenido: el modelo corrige y se vuelve a ejecutar."""
+    """Reintento de un programa con un error de contenido: el modelo corrige y se vuelve a ejecutar.
+
+    Hasta REPAIR_ROUNDS correcciones: si el programa corregido falla o su resultado no cumple el
+    contrato del paso, ese nuevo error vuelve al modelo con el último programa.
+    """
     from langchain_core.messages import HumanMessage
 
     program = call.instructions if isinstance(call.instructions, str) else json.dumps(
         call.instructions, ensure_ascii=False)
-    prompt = REPAIR_INSTRUCTIONS.format(
-        reference=DESCRIPTION + "\n- " + "\n- ".join(CAPABILITIES),
-        program=program[:16000], error=error[:4000],
-        inputs=json.dumps({name: _shape(value) for name, value in (call.inputs or {}).items()},
-                          ensure_ascii=False)[:6000])
-    try:
-        reply = _repair_model(config).invoke([HumanMessage(content=prompt)], config=config)
-        content = reply.content if hasattr(reply, "content") else reply
-        if isinstance(content, list):
-            content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
-        repaired = _json_object(str(content))
-    except Exception as exc:  # noqa: BLE001 - sin reparación, el fallo original con su diagnóstico
-        failure[FAILURE_KEY]["evidence"]["repair"] = f"no se pudo corregir el programa: {type(exc).__name__}: {exc}"[:600]
-        return failure
-    try:
-        result = run_operations(repaired, call.inputs, config, owner=owner)
-    except TransformError as again:
-        failure[FAILURE_KEY]["message"] = f"{error} | el programa corregido también falló: {again}"
-        failure[FAILURE_KEY]["evidence"]["repaired_program"] = json.dumps(repaired, ensure_ascii=False)[:4000]
-        return failure
-    return coerce_to_schema(result, getattr(call, "output_schema", None))
+    inputs = json.dumps({name: _shape(value) for name, value in (call.inputs or {}).items()},
+                        ensure_ascii=False)[:6000]
+    contract = _contract_text(call)
+    reference = DESCRIPTION + "\n- " + "\n- ".join(CAPABILITIES)
+    current_error, errors = error, []
+    model = None
+    for _round in range(REPAIR_ROUNDS):
+        prompt = REPAIR_INSTRUCTIONS.format(reference=reference, program=program[:16000],
+                                            error=current_error[:4000], inputs=inputs, contract=contract)
+        try:
+            model = model or _repair_model(config)
+            reply = model.invoke([HumanMessage(content=prompt)], config=config)
+            content = reply.content if hasattr(reply, "content") else reply
+            if isinstance(content, list):
+                content = "".join(part.get("text", "") if isinstance(part, dict) else str(part)
+                                  for part in content)
+            repaired = _json_object(str(content))
+        except Exception as exc:  # noqa: BLE001 - sin reparación, el fallo con su diagnóstico
+            failure[FAILURE_KEY]["evidence"]["repair"] = (
+                f"no se pudo corregir el programa: {type(exc).__name__}: {exc}")[:600]
+            break
+        program = json.dumps(repaired, ensure_ascii=False)
+        try:
+            result = coerce_to_schema(run_operations(repaired, call.inputs, config, owner=owner),
+                                      getattr(call, "output_schema", None))
+        except TransformError as again:
+            current_error = str(again)
+        else:
+            try:
+                _check_contract(call, result)
+            except ValueError as invalid:
+                current_error = f"el resultado no cumple el contrato de salida: {invalid}"
+            else:
+                return result
+        errors.append(current_error)
+        failure[FAILURE_KEY]["evidence"]["repaired_program"] = program[:4000]
+    if errors:
+        failure[FAILURE_KEY]["message"] = (f"{error} | el programa corregido también falló: "
+                                           + " | ".join(errors))[:4000]
+    return failure
 
 
 def transform_call(call: AgentCall, config: RunnableConfig) -> Any:

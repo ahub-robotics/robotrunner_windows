@@ -420,6 +420,15 @@ def coerce_to_schema(value: Any, schema: Any) -> Any:
     if hasattr(schema, "model_dump"):
         schema = schema.model_dump(mode="json")
     kind = schema.get("type")
+    if kind == "string" and not isinstance(value, str) and isinstance(value, (bool, int, float)):
+        # Lo simétrico de abajo: pandas lee "51.33" o "3" como número; el contrato pide texto.
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, float):
+            if value != value or value in (float("inf"), float("-inf")):
+                return value
+            return str(int(value)) if value.is_integer() else repr(value)
+        return str(value)
     if isinstance(value, str):
         text = value.strip()
         if text == "" and schema.get("nullable"):
@@ -509,6 +518,7 @@ def _json_object(text: str) -> dict:
 
 
 REPAIR_ROUNDS = 2
+CONTRACT_KIND = "output_contract"  # TransformError.kind de un resultado que no cumple el contrato del paso
 
 
 def _contract_text(call: AgentCall) -> str:
@@ -588,8 +598,16 @@ def _repair_and_rerun(call: AgentCall, config: RunnableConfig, owner: str, error
 def transform_call(call: AgentCall, config: RunnableConfig) -> Any:
     owner = f"{call.run_id}:{call.task_path}"  # sus propios archivos se pueden rehacer al reintentar
     try:
-        result = run_operations(call.instructions, call.inputs, config, owner=owner)
-        return coerce_to_schema(result, getattr(call, "output_schema", None))
+        result = coerce_to_schema(run_operations(call.instructions, call.inputs, config, owner=owner),
+                                  getattr(call, "output_schema", None))
+        try:
+            _check_contract(call, result)
+        except ValueError as invalid:
+            # Un programa que termina pero no cumple el contrato es un error de contenido: en el
+            # reintento lo corrige la reparación, en vez de repetir el mismo programa.
+            raise TransformError(f"el resultado no cumple el contrato de salida: {invalid}",
+                                 kind=CONTRACT_KIND) from None
+        return result
     except TransformError as exc:
         failure = {FAILURE_KEY: {"message": str(exc), "evidence": {"agent": "transform", "model_used": False}}}
         if exc.effects:  # una escritura SQL ya confirmada: repetir el paso la duplicaría
@@ -599,7 +617,7 @@ def transform_call(call: AgentCall, config: RunnableConfig) -> Any:
         settings = ((config or {}).get("configurable") or {}).get("transform") or {}
         # Tablas, SQL y documentos: el agente system no tiene esas herramientas; rehacerlo a mano
         # daría un resultado distinto. El error (columnas disponibles, SQL, plantilla) va tal cual.
-        if table_ops.is_operation(exc.kind):
+        if table_ops.is_operation(exc.kind) or exc.kind == CONTRACT_KIND:
             # Error de contenido de una operación (columnas, headers, plantilla…): repetir el mismo
             # programa daría el mismo error. En un reintento, el modelo corrige las operaciones.
             if getattr(call, "previous_error", None) and settings.get("model_repair", True) is not False:

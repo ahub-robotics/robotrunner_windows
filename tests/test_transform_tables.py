@@ -505,3 +505,47 @@ def test_console_warns_when_output_saved_under_another_name():
     record.event_code, record.event_data = "TASK_END", {"task_path": "root/informe", "result": result}
     handler.emit(record)
     assert sent[0][0].startswith("✔ Paso root/informe") and sent[1] == (renamed_outputs(result)[0], "warning")
+
+
+# --------------------------------------------------------------------------- contrato del resultado
+
+_TEXT_PRICE = {"type": "object", "properties": [{"name": "libros", "schema": {"type": "object", "properties": [
+    {"name": "records", "schema": {"type": "array", "items": {"type": "object", "properties": [
+        {"name": "price_text", "schema": {"type": "string"}}]}}}]}}]}
+
+
+def test_coerce_numbers_to_text_when_contract_asks_string():
+    from agents.TransformAgent import coerce_to_schema
+
+    schema = {"type": "string"}
+    assert [coerce_to_schema(v, schema) for v in (51.33, 3.0, 7, True, "x")] == ["51.33", "3", "7", "true", "x"]
+    assert coerce_to_schema(float("nan"), schema) != coerce_to_schema(float("nan"), schema)  # NaN se queda
+
+
+def test_csv_number_read_by_pandas_satisfies_string_contract(tmp_path):
+    from dataclasses import replace
+
+    csv = tmp_path / "libros.csv"
+    csv.write_text("title,price_text\nA,51.33\nB,10.69\n", encoding="utf-8")
+    spec = {"operations": [{"name": "libros", "op": "read_table", "path": str(csv)}]}
+    call = replace(_call(json.dumps(spec), {}), output_schema=_TEXT_PRICE)
+    result = transform_call(call, _config(tmp_path))
+    assert FAILURE_KEY not in result, result
+    assert [r["price_text"] for r in result["libros"]["records"]] == ["51.33", "10.69"]
+
+
+def test_contract_violation_is_content_error_repaired_on_retry(tmp_path):
+    from dataclasses import replace
+
+    schema = {"type": "object", "properties": [{"name": "total", "schema": {"type": "integer"}}]}
+    wrong = {"operations": [{"name": "suma", "op": "summary", "from": {"$input": "filas"}}]}
+    fixed = {"operations": [{"name": "s", "op": "summary", "from": {"$input": "filas"}}],
+             "output": {"total": {"$op": "s", "path": "/count"}}}
+    first = replace(_call(json.dumps(wrong), {"filas": [{"a": 1}, {"a": 2}]}), output_schema=schema)
+    model = _FakeModel(json.dumps(fixed))
+    failed = transform_call(first, _config(tmp_path, transform={"repair_model": model}))
+    assert "no cumple el contrato de salida" in failed[FAILURE_KEY]["message"] and model.prompts == []
+    retry = replace(first, attempt=2, previous_error={"message": failed[FAILURE_KEY]["message"]})
+    repaired = transform_call(retry, _config(tmp_path, transform={"repair_model": model}))
+    assert model.prompts and "no cumple el contrato de salida" in model.prompts[0]
+    assert repaired == {"total": 2}, repaired

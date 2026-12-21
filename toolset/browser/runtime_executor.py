@@ -5,6 +5,7 @@ for all categories or get_toolset(groups=[...]) for curated agent capabilities.
 """
 from __future__ import annotations
 
+from toolset.browser.cli_path import resolve_agent_browser
 import json
 import os
 import re
@@ -275,7 +276,7 @@ class BrowserExecutor(ForegroundMixin):
                 if needs_connection_runtime:
                     self._transport_executable, self._transport_capabilities = _verified_connection_runtime(self.executable)
                 else:
-                    self._transport_executable = self.executable
+                    self._transport_executable = resolve_agent_browser(self.executable)
                 self._transport_has_unbounded_connect = needs_connection_runtime
             elif needs_connection_runtime and not self._transport_has_unbounded_connect:
                 raise NativeRuntimeUnavailable(

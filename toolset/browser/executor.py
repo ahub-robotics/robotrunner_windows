@@ -5,6 +5,7 @@ for all categories or get_toolset(groups=[...]) for curated agent capabilities.
 """
 from __future__ import annotations
 
+from toolset.browser.cli_path import resolve_agent_browser
 import json
 import math
 import os
@@ -88,7 +89,7 @@ class BrowserExecutor(ForegroundMixin):
         self.session = session
         self._operation_lock = _session_lock(session)
         self._transaction_state = threading.local()
-        self.executable = executable
+        self.executable = resolve_agent_browser(executable)
         self.timeout = timeout
         self.allowed_domains = allowed_domains
         self.enable_sensitive = enable_sensitive

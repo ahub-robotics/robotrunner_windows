@@ -58,7 +58,12 @@ def _prepare_robot_environment(server):
     server.send_log("Environment setup completed successfully")
 
 
-@celery_app.task(bind=True, name='executors.tasks.run_robot_task')
+# acks_late=False: el mensaje se confirma al recibirlo. Una ejecución de robot dura a menudo más que
+# el consumer_timeout de RabbitMQ (30 min); con acks_late el broker cerraba el canal del worker a los
+# 30 min y la tarea volvía a la cola para repetirse (sesiones, navegación y correos otra vez).
+# El execution_lock ya impide que se solapen dos ejecuciones.
+@celery_app.task(bind=True, name='executors.tasks.run_robot_task', acks_late=False,
+                 reject_on_worker_lost=False)
 def run_robot_task(self, data):
     """
     Tarea de Celery que ejecuta un robot.

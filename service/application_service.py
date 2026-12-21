@@ -77,6 +77,9 @@ class ApplicationRuntime:
         if rdp_user:
             os.environ["ROBOT_RUNNER_RDP_USER"] = rdp_user
         self._worker = start_celery_worker_thread()
+        from shared.celery_app.worker import start_celery_watchdog
+
+        start_celery_watchdog()
         application = create_app()
         port = int(config.get("port", 5055))
         http_port = int(config.get("http_port", port + 1))
@@ -126,8 +129,9 @@ class ApplicationRuntime:
             else:
                 self._server.close()
         try:
-            from shared.celery_app.worker import stop_celery_worker_thread
+            from shared.celery_app.worker import stop_celery_watchdog, stop_celery_worker_thread
 
+            stop_celery_watchdog()
             stop_celery_worker_thread()
         finally:
             self._server = None

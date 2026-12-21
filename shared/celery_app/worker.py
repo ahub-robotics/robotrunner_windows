@@ -176,3 +176,113 @@ def is_worker_running():
     """
     global _celery_worker_thread
     return _celery_worker_thread is not None and _celery_worker_thread.is_alive()
+
+
+# ---------------------------------------------------------------------------
+# Vigilante del worker
+# ---------------------------------------------------------------------------
+# Si RabbitMQ cierra el canal del worker (por ejemplo, consumer_timeout de 30 min con
+# una tarea larga), el hilo del worker puede seguir vivo pero sin consumir: la cola
+# acumula ejecuciones con 0 consumidores y la consola las ve "working" sin logs.
+# El vigilante lo detecta y arranca un worker nuevo en un hilo nuevo.
+
+WATCHDOG_INTERVAL_SECONDS = 60
+WATCHDOG_FAILURES_BEFORE_RESTART = 2
+WATCHDOG_RESTART_COOLDOWN_SECONDS = 300
+
+
+def queue_consumers(queue_name='celery'):
+    """Devuelve (mensajes, consumidores) de la cola del broker."""
+    with celery_app.connection_for_read() as conn:
+        result = conn.default_channel.queue_declare(queue_name, passive=True)
+        return result.message_count, result.consumer_count
+
+
+def restart_celery_worker_thread():
+    """Arranca un worker nuevo. El anterior, si sigue vivo, se intenta parar sin esperar."""
+    global _celery_worker_thread
+    old = _celery_worker_thread
+    if old is not None and old.is_alive():
+        try:
+            old.stop()
+        except Exception as exc:  # pragma: no cover - mejor esfuerzo
+            print(f"[CELERY-WATCHDOG] ⚠️  No se pudo parar el worker anterior: {exc}")
+    _celery_worker_thread = None
+    return start_celery_worker_thread()
+
+
+class CeleryWorkerWatchdog(threading.Thread):
+    """Comprueba cada minuto que el worker consume de la cola y lo reinicia si no."""
+
+    def __init__(self, check=None, restart=None, is_alive=None, log=print,
+                 interval=WATCHDOG_INTERVAL_SECONDS,
+                 failures_before_restart=WATCHDOG_FAILURES_BEFORE_RESTART,
+                 cooldown=WATCHDOG_RESTART_COOLDOWN_SECONDS, clock=None):
+        super().__init__(daemon=True, name='CeleryWorkerWatchdog')
+        import time as _time
+        self._check = check or queue_consumers
+        self._restart = restart or restart_celery_worker_thread
+        self._is_alive = is_alive or is_worker_running
+        self._log = log
+        self._interval = interval
+        self._failures_before_restart = failures_before_restart
+        self._cooldown = cooldown
+        self._clock = clock or _time.monotonic
+        self._stop_event = threading.Event()
+        self._failures = 0
+        self._last_restart = None
+
+    def check_once(self):
+        """Una comprobación. Devuelve True si ha reiniciado el worker."""
+        try:
+            messages, consumers = self._check()
+        except Exception as exc:
+            self._log(f"[CELERY-WATCHDOG] ⚠️  No se pudo consultar la cola: {exc}")
+            return False
+        healthy = self._is_alive() and consumers > 0
+        if healthy:
+            self._failures = 0
+            return False
+        self._failures += 1
+        self._log(f"[CELERY-WATCHDOG] ⚠️  Worker sin consumir: {consumers} consumidores, "
+                  f"{messages} mensajes en cola ({self._failures}/{self._failures_before_restart})")
+        if self._failures < self._failures_before_restart:
+            return False
+        now = self._clock()
+        if self._last_restart is not None and now - self._last_restart < self._cooldown:
+            return False
+        self._log("[CELERY-WATCHDOG] 🔄 Reiniciando el worker de Celery")
+        try:
+            self._restart()
+        except Exception as exc:
+            self._log(f"[CELERY-WATCHDOG] ❌ Error al reiniciar el worker: {exc}")
+        self._last_restart = now
+        self._failures = 0
+        return True
+
+    def run(self):
+        # Dar tiempo al worker a conectarse antes de la primera comprobación.
+        while not self._stop_event.wait(self._interval):
+            self.check_once()
+
+    def stop(self):
+        self._stop_event.set()
+
+
+_celery_watchdog = None
+
+
+def start_celery_watchdog():
+    global _celery_watchdog
+    if _celery_watchdog is not None and _celery_watchdog.is_alive():
+        return _celery_watchdog
+    _celery_watchdog = CeleryWorkerWatchdog()
+    _celery_watchdog.start()
+    return _celery_watchdog
+
+
+def stop_celery_watchdog():
+    global _celery_watchdog
+    if _celery_watchdog is not None:
+        _celery_watchdog.stop()
+        _celery_watchdog = None

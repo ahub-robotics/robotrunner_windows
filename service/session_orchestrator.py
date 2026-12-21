@@ -195,6 +195,10 @@ class RobotSessionManager:
         self._executions: dict[str, Execution] = {}
         self._cancel_flags: dict[str, str] = {}
         self._registry_lock = threading.Lock()
+        #: Serialises "close every user session + open the robot's" across all
+        #: robot accounts, so one execution cannot log off a session another
+        #: one is still setting up (sessions.close_all_user_sessions).
+        self._session_setup_lock = threading.Lock()
         self._shutdown = threading.Event()
         self._concurrency = threading.Semaphore(
             config.service.max_concurrent_executions
@@ -586,15 +590,37 @@ class RobotSessionManager:
     # -- steps 4-7 ---------------------------------------------------------
     def _resolve_session(self, execution: Execution) -> "tuple[SessionInfo, bool]":
         """Return ``(session, created_by_us)`` applying the configured policy."""
+        if not self.config.sessions.close_all_user_sessions:
+            return self._resolve_session_unlocked(execution)
+        with self._session_setup_lock:
+            request = execution.request
+            policy = ExistingSessionPolicy(
+                request.existing_session_policy
+                or self.config.sessions.existing_session_policy
+            )
+            existing = self.sessions.find_reusable_session(request.windows_user)
+            if existing is not None and policy is ExistingSessionPolicy.FAIL:
+                # 'fail' wins over the bulk logoff: refuse before touching anything.
+                self._resolve_session_unlocked(execution, existing=existing)
+            # With close_all the robot's own old session is closed as well, so
+            # 'reuse' and 'recreate' both end up with a fresh session.
+            self._close_all_user_sessions(execution)
+            session, created = self._resolve_session_unlocked(execution)
+            # Publish the id before releasing the lock so a concurrent
+            # close-all sees this session as busy.
+            execution.state.session_id = session.session_id
+            return session, created
+
+    def _resolve_session_unlocked(
+        self, execution: Execution, *, existing: Optional[SessionInfo] = None
+    ) -> "tuple[SessionInfo, bool]":
         request = execution.request
         policy = ExistingSessionPolicy(
             request.existing_session_policy
             or self.config.sessions.existing_session_policy
         )
-        if self.config.sessions.close_all_user_sessions:
-            self._close_all_user_sessions(execution)
-
-        existing = self.sessions.find_reusable_session(request.windows_user)
+        if existing is None:
+            existing = self.sessions.find_reusable_session(request.windows_user)
 
         if existing is not None:
             log_event(
@@ -647,21 +673,24 @@ class RobotSessionManager:
 
         Enabled by ``sessions.close_all_user_sessions``. Without the RDS role
         Windows Server allows only two concurrent sessions, so whoever is
-        logged on (any account, active or disconnected) is logged off and the
-        robot gets a fresh session. Never touched: session 0, the console and
-        RDP listeners, sessions without a user, and sessions that belong to
-        another execution this runner is still running. Blocks until the
-        sessions are gone; raises :class:`SessionAlreadyInUseError` if one
-        refuses to go, rather than starting a session that cannot fit.
+        logged on (any account, active or disconnected, the physical console
+        included) is logged off and the robot gets a fresh session. Never
+        touched: session 0, RDP listeners, sessions without a user, and
+        sessions of executions of this runner that are still in flight.
+        Blocks until the sessions are gone, checking for cancellation while it
+        waits; raises :class:`SessionAlreadyInUseError` if one refuses to go,
+        rather than starting a session that cannot fit.
         """
         request = execution.request
         teardown = self.config.sessions.session_teardown_timeout_seconds
+        poll = self.config.sessions.poll_interval_seconds
         with self._registry_lock:
             busy = {
                 other.state.session_id
                 for other in self._executions.values()
                 if other.execution_id != execution.execution_id
                 and other.state.session_id is not None
+                and not other.state.status.is_terminal
             }
 
         targets = [
@@ -686,9 +715,24 @@ class RobotSessionManager:
             },
         )
 
-        stuck: list[int] = []
+        def identity(item: SessionInfo) -> "tuple[int, str]":
+            return item.session_id, item.user_key
+
+        pending: dict[int, SessionInfo] = {}
         for session in targets:
             self._check_cancel(execution)
+            # Session ids are recycled: confirm the id still belongs to the
+            # user we listed before logging it off.
+            current = {s.session_id: s for s in self.sessions.list_sessions()}
+            live = current.get(session.session_id)
+            if live is None or not live.has_user or identity(live) != identity(session):
+                log_event(
+                    logger, "session.close_all.skipped",
+                    "the session ended or changed owner before its logoff",
+                    execution_id=request.execution_id,
+                    session_id=session.session_id,
+                )
+                continue
             log_event(
                 logger, "session.close_all.logoff",
                 "logging off an existing user session",
@@ -698,10 +742,10 @@ class RobotSessionManager:
                 detail={"state": session.state.name},
             )
             try:
-                gone = self.sessions.logoff(session.session_id, timeout=teardown)
+                # Asynchronous request; the wait below can be cancelled.
+                self.sessions.logoff(session.session_id, wait=False, timeout=None)
             except RobotRunnerError as exc:
-                # It may have ended on its own between listing and logoff; the
-                # re-check below decides.
+                # It may have ended on its own meanwhile; the wait decides.
                 log_event(
                     logger, "session.close_all.logoff_error",
                     "logoff of an existing user session reported an error",
@@ -710,15 +754,24 @@ class RobotSessionManager:
                     session_id=session.session_id,
                     detail={"error": str(exc)},
                 )
-                gone = False
-            if not gone:
-                stuck.append(session.session_id)
+            pending[session.session_id] = session
 
-        if stuck:
-            still_there = {
-                s.session_id for s in self.sessions.list_sessions() if s.has_user
-            }
-            stuck = [sid for sid in stuck if sid in still_there]
+        deadline = time.monotonic() + teardown
+        stuck: list[int] = []
+        while pending:
+            self._check_cancel(execution)
+            current = {s.session_id: s for s in self.sessions.list_sessions()}
+            for sid, session in list(pending.items()):
+                live = current.get(sid)
+                if live is None or not live.has_user or identity(live) != identity(session):
+                    del pending[sid]
+            if not pending:
+                break
+            if time.monotonic() >= deadline:
+                stuck = sorted(pending)
+                break
+            time.sleep(poll)
+
         if stuck:
             raise SessionAlreadyInUseError(
                 "close_all_user_sessions is enabled but some user sessions did "

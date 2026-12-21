@@ -506,6 +506,7 @@ class RobotSessionManager:
         launched: Optional[Any] = None
         session_lock_context: Optional[Any] = None
         console_held = False
+        settle_after_robot = 0
 
         # Step 2: validate.
         state.touch(ExecutionStatus.VALIDATING)
@@ -562,6 +563,8 @@ class RobotSessionManager:
             if sessions_config.attach_to_console:
                 connection = self._attach_to_console(
                     execution, session, rdp_manager, connection)
+                self._settle_on_console(execution, session.session_id,
+                                        "before_robot")
 
             # Steps 10-11: launch the executor and shake hands over the pipe.
             self._check_cancel(execution)
@@ -571,6 +574,9 @@ class RobotSessionManager:
             state.executor_pid = launched.pid
             state.pipe_name = pipe_server.name
             self._state_store.save(state)
+            if sessions_config.attach_to_console:
+                # The robot is on screen: let it be seen before the logoff.
+                settle_after_robot = sessions_config.console_settle_seconds
 
             # Step 12: supervise.
             state.touch(ExecutionStatus.RUNNING)
@@ -580,7 +586,8 @@ class RobotSessionManager:
         finally:
             # Step 15: clean up processes, handles, pipes and secrets.
             self._teardown(execution, endpoint, pipe_server, launched,
-                           connection, rdp_manager, session_lock_context)
+                           connection, rdp_manager, session_lock_context,
+                           settle_seconds=settle_after_robot)
             if console_held:
                 self._console_lock.release()
 
@@ -622,6 +629,36 @@ class RobotSessionManager:
             if hasattr(execution, attribute):
                 setattr(execution, attribute, None)
         return None
+
+    def _settle_on_console(self, execution: Execution, session_id: int,
+                           phase: str, seconds: Optional[int] = None) -> None:
+        """Pause so a remote viewer can follow the console session switch.
+
+        Raises ``_Cancelled`` as soon as the execution is cancelled or the
+        service stops; ``seconds`` defaults to ``sessions.console_settle_seconds``.
+        """
+        if seconds is None:
+            seconds = self.config.sessions.console_settle_seconds
+        if seconds <= 0:
+            return
+        log_event(
+            logger, "session.console_settle",
+            "pausing on the console so a remote viewer can follow",
+            execution_id=execution.execution_id, session_id=session_id,
+            detail={"phase": phase, "seconds": seconds},
+        )
+        deadline = time.monotonic() + seconds
+        while True:
+            self._check_cancel(execution)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self._shutdown.wait(min(remaining, 0.5))
+        log_event(
+            logger, "session.console_settle_done", "console pause finished",
+            execution_id=execution.execution_id, session_id=session_id,
+            detail={"phase": phase},
+        )
 
     # -- step 2 ------------------------------------------------------------
     def _validate_request(self, request: ExecutionRequest) -> None:
@@ -1325,6 +1362,8 @@ class RobotSessionManager:
         connection: Optional[Any],
         rdp_manager: Optional[Any],
         session_lock_context: Optional[Any],
+        *,
+        settle_seconds: int = 0,
     ) -> None:
         """Release everything. Each step is independent and never raises."""
         state = execution.state
@@ -1346,6 +1385,22 @@ class RobotSessionManager:
             self._safely(endpoint.close)
         if pipe_server is not None:
             self._safely(pipe_server.close)
+
+        # 2b. sessions.console_settle_seconds: keep the finished robot on the
+        #     console for a moment before the logoff. Cancel cuts it short.
+        if settle_seconds > 0 and state.session_id is not None:
+            try:
+                self._settle_on_console(execution, state.session_id,
+                                        "after_robot", seconds=settle_seconds)
+            except _Cancelled:
+                log_event(
+                    logger, "session.console_settle_cancelled",
+                    "console pause cut short by a cancellation",
+                    execution_id=execution.execution_id,
+                    session_id=state.session_id,
+                )
+            except Exception:  # noqa: BLE001 - teardown never raises
+                pass
 
         # 3. The completion policy, applied before FreeRDP goes away so the
         #    logoff is delivered over a live connection.

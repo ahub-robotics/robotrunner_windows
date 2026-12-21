@@ -77,6 +77,12 @@ sessions:
   # second execution is rejected with session_already_in_use.
   attach_to_console: false
 
+  # Only with attach_to_console: seconds to pause after the session reaches
+  # the console and before the robot starts, and again after the robot ends
+  # and before the completion policy (logoff). Gives a remote viewer such as
+  # RustDesk time to reconnect to the new console session. Integer, 0-300.
+  console_settle_seconds: 0
+
 executor:
   python_executable: "C:\\RobotRunner\\.venv\\Scripts\\python.exe"
   script: "C:\\RobotRunner\\executor\\executor.py"

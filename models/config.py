@@ -199,6 +199,11 @@ class SessionsConfig:
     #: The desktop takes the console's (virtual monitor's) resolution, not
     #: ``rdp.width``/``rdp.height``. Only one such robot can run at a time.
     attach_to_console: bool = False
+    #: With ``attach_to_console``: seconds to pause once the session is on the
+    #: console before starting the robot, and again after the robot finishes
+    #: and before the completion policy, so a remote viewer (RustDesk/AnyDesk)
+    #: has time to re-attach to the new console session. Integer, 0-300.
+    console_settle_seconds: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -220,6 +225,13 @@ class SessionsConfig:
             raise ConfigurationError(
                 "sessions.attach_to_console must be true or false",
                 details={"got": repr(self.attach_to_console)},
+            )
+        if (isinstance(self.console_settle_seconds, bool)
+                or not isinstance(self.console_settle_seconds, int)
+                or not 0 <= self.console_settle_seconds <= 300):
+            raise ConfigurationError(
+                "sessions.console_settle_seconds must be an integer between 0 and 300",
+                details={"got": repr(self.console_settle_seconds)},
             )
         if not isinstance(self.close_all_user_sessions, bool):
             # A quoted "false" in YAML would otherwise be truthy and log

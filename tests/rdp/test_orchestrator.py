@@ -780,6 +780,102 @@ def test_console_lock_is_released_after_the_job(harness):
     assert result.status is ExecutionStatus.COMPLETED
 
 
+def _enable_settle(harness, seconds, attach=True):
+    import dataclasses
+
+    harness.manager.config = dataclasses.replace(
+        harness.manager.config,
+        sessions=dataclasses.replace(
+            harness.manager.config.sessions,
+            attach_to_console=attach, console_settle_seconds=seconds,
+        ),
+    )
+
+
+def _spy_settle(harness):
+    """Record each console pause with what had happened when it started."""
+    calls = []
+    started = threading.Event()
+    original = harness.manager._settle_on_console
+
+    def spy(execution, session_id, phase, seconds=None):
+        effective = (harness.manager.config.sessions.console_settle_seconds
+                     if seconds is None else seconds)
+        if effective > 0:
+            calls.append({
+                "phase": phase,
+                "seconds": effective,
+                "launched": len(harness.launcher.launched),
+                "logged_off": list(harness.sessions.logged_off),
+            })
+            started.set()
+        return original(execution, session_id, phase, seconds=seconds)
+
+    harness.manager._settle_on_console = spy
+    return calls, started
+
+
+def test_console_settle_is_off_by_default(harness):
+    _enable_console(harness)
+    calls, _ = _spy_settle(harness)
+
+    execution, result = run_job(harness, completion_policy="logoff")
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert harness.manager.config.sessions.console_settle_seconds == 0
+    assert calls == []
+
+
+def test_console_settle_pauses_before_the_robot_and_before_the_logoff(harness):
+    _enable_settle(harness, 1)
+    calls, _ = _spy_settle(harness)
+
+    started = time.monotonic()
+    execution, result = run_job(harness, completion_policy="logoff")
+    elapsed = time.monotonic() - started
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert [c["phase"] for c in calls] == ["before_robot", "after_robot"]
+    # Before: on the console, executor not launched yet.
+    assert calls[0]["launched"] == 0 and harness.sessions.attached == [5]
+    # After: robot done, session not logged off yet.
+    assert calls[1]["launched"] == 1 and calls[1]["logged_off"] == []
+    assert 5 in harness.sessions.logged_off
+    assert elapsed >= 2.0
+
+
+def test_console_settle_needs_attach_to_console(harness):
+    _enable_settle(harness, 30, attach=False)
+    calls, _ = _spy_settle(harness)
+
+    execution, result = run_job(harness)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert calls == []
+    assert harness.sessions.attached == []
+
+
+def test_cancel_during_the_console_settle_stops_promptly(harness):
+    _enable_settle(harness, 60)
+    calls, settle_started = _spy_settle(harness)
+    harness.queue_success()
+    harness.fix_execution_id("exec-1")
+
+    started = time.monotonic()
+    execution = harness.manager.start_execution(
+        ROBOT, COMMAND, execution_id="exec-1", completion_policy="logoff")
+    assert settle_started.wait(timeout=10)
+    execution.cancel(reason="operator stop")
+    result = execution.wait(timeout=15)
+
+    assert time.monotonic() - started < 10
+    assert result.status is ExecutionStatus.CANCELLED
+    assert harness.launcher.launched == []          # the robot never started
+    assert [c["phase"] for c in calls] == ["before_robot"]  # no 2nd pause
+    assert 5 in harness.sessions.logged_off
+    assert not harness.manager._console_lock.locked()
+
+
 # ---------------------------------------------------------------------------
 # Completion policies
 # ---------------------------------------------------------------------------

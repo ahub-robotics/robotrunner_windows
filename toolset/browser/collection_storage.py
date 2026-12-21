@@ -92,7 +92,8 @@ def save_collection_checkpoint(messages: Any, collection_id: str,
             if not _preserves_checkpoint(destination, payload):
                 raise CollectionError("CollectionCheckpointError", "No se reemplazó el checkpoint: el historial no conserva los datos guardados o el archivo anterior no es válido.")
             descriptor, temporary = tempfile.mkstemp(prefix=f".{collection_id}-", suffix=".tmp", dir=directory)
-            os.fchmod(descriptor, 0o600)
+            if hasattr(os, "fchmod"):  # no existe en Windows con Python < 3.13
+                os.fchmod(descriptor, 0o600)
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 descriptor = None  # The context manager now owns this descriptor.
                 handle.write(serialized)

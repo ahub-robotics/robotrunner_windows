@@ -21,6 +21,8 @@ import tempfile
 from typing import Any
 from uuid import uuid4
 
+from toolset.system.common import fsync_file, sync_directory
+
 from .data import validate_output
 from .engine import WorkflowExecutor, _children
 
@@ -56,11 +58,7 @@ def _atomic_write(path: Path, content: bytes) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        sync_directory(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -77,8 +75,7 @@ def _checkpoint_copy(executor: WorkflowExecutor, path: Path, *, restore=False) -
         else:
             connection.backup(backup)
     if not restore:
-        with path.open("rb") as stream:
-            os.fsync(stream.fileno())
+        fsync_file(path)
 
 
 def repair_failed_output_schema(

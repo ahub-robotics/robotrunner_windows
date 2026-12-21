@@ -53,8 +53,19 @@ def check_expected(path: Path, expected_hash: str | None) -> None:
         raise ToolError("Conflict", "File no longer matches expected SHA-256", details={"path": str(path)})
 
 
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def fsync_file(path: Path) -> None:
+    """Vuelca a disco un archivo ya cerrado. Windows solo admite fsync (_commit) con acceso de
+    escritura: abrirlo en "rb" da EBADF, así que allí se abre en "r+b" (sin modificarlo)."""
+    with open(path, "r+b" if _on_windows() else "rb") as stream:
+        os.fsync(stream.fileno())
+
+
 def sync_directory(path: Path) -> None:
-    if os.name == "nt":
+    if _on_windows():
         return
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -88,8 +99,7 @@ def atomic_output(path: Path, *, overwrite: bool = False, expected_hash: str | N
     temporary = Path(temporary)
     try:
         yield temporary
-        with temporary.open("rb") as stream:
-            os.fsync(stream.fileno())
+        fsync_file(temporary)
         check_expected(path, expected_hash)
         if path.is_symlink():
             raise ToolError("Conflict", "Destination became a symbolic link during the operation")

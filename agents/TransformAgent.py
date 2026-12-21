@@ -717,7 +717,11 @@ CAPABILITIES = ["Firmas exactas: argumentos (? = opcional; no inventes otros) ->
         "render_document: output .docx|.pdf|.html; template (.docx con marcas Jinja {{ dato }}, o .html) + data, "
         "o content: [{type: heading|paragraph|table|list|key_values|page_break, ...}] con estas claves y ninguna otra: "
         "heading {text, level?}; paragraph {text}; table {table, columns?, headers? (lista o {columna: título}), "
-        "number_format?}; list {items: [textos], ordered?}; key_values {items: {etiqueta: valor}}; page_break {}. Filtros de plantilla: num(decimales) y fecha('%d/%m/%Y')",
+        "number_format?}; list {items: [textos], ordered?}; key_values {items: {etiqueta: valor}}; page_break {}. "
+        "Un informe es para personas: da siempre headers con títulos legibles en el idioma de la petición "
+        "(p. ej. {\"price_gbp\": \"Precio (£)\"}) y etiquetas legibles en key_values, y number_format con los "
+        "decimales de cada columna numérica (importes 2). Sin headers se usa el nombre de columna humanizado y "
+        "los decimales se muestran con 2. Filtros de plantilla: num(decimales) y fecha('%d/%m/%Y')",
     ]
 registry.register(agent_id="transform", agent=transform_call, description=DESCRIPTION,
                   capabilities=CAPABILITIES)

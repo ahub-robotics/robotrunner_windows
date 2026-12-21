@@ -98,12 +98,26 @@ def _jinja_error(exc: Exception, template: str) -> ReportError:
 
 # --------------------------------------------------------------------------- bloques
 
+def readable_header(column: Any) -> str:
+    """Título legible por defecto para un nombre técnico: precio_medio -> «Precio medio»."""
+    text = str(column).replace("_", " ").replace("-", " ").strip()
+    text = " ".join(text.split())
+    return text[:1].upper() + text[1:] if text else str(column)
+
+
+def readable_value(value: Any) -> Any:
+    """Sin formato explícito, un decimal se muestra con 2 decimales; enteros y textos, tal cual."""
+    if isinstance(value, float) and value == value and value not in (float("inf"), float("-inf")):
+        return _number(value, 2) if not value.is_integer() else _number(value, 0)
+    return value
+
+
 def _table_headers(given: Any, columns: list[str]) -> list[str]:
-    """Títulos de columna: diccionario {columna: título} o lista por posición (o nada)."""
+    """Títulos de columna: diccionario {columna: título} o lista por posición; sin ellos, legibles."""
     if given is None or given == {} or given == []:
-        return [str(c) for c in columns]
+        return [readable_header(c) for c in columns]
     if isinstance(given, dict):
-        return [str(given.get(c, c)) for c in columns]
+        return [str(given[c]) if c in given else readable_header(c) for c in columns]
     if isinstance(given, (list, tuple)):
         if len(given) != len(columns):
             raise ReportError(f"bloque table: headers trae {len(given)} títulos para {len(columns)} columnas "
@@ -131,6 +145,8 @@ def _table_parts(block: dict) -> tuple[list[str], list[str], list[list[Any]]]:
             if column in formats and value not in (None, ""):
                 spec = formats[column] if isinstance(formats[column], dict) else {"decimals": formats[column]}
                 value = _number(value, **spec)
+            else:
+                value = readable_value(value)
             row.append("" if value is None else value)
         rows.append(row)
     return columns, headers, rows
@@ -221,7 +237,7 @@ def _html_block(parts: list[str], block: dict) -> None:
         items = "".join(f"<li>{html.escape(str(i))}</li>" for i in block.get("items") or [])
         parts.append(f"<{'ol' if block.get('ordered') else 'ul'}>{items}</{'ol' if block.get('ordered') else 'ul'}>")
     elif kind == "key_values":
-        rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
+        rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(readable_value(v)))}</td></tr>"
                        for k, v in (block.get("items") or {}).items())
         parts.append(f"<table>{rows}</table>")
     elif kind == "table":
@@ -270,7 +286,7 @@ def _docx_block(document: Any, block: dict, WD_BREAK: Any) -> None:
         table = document.add_table(rows=len(items), cols=2)
         table.style = "Table Grid"
         for row, (key, value) in zip(table.rows, items):
-            row.cells[0].text, row.cells[1].text = str(key), str(value)
+            row.cells[0].text, row.cells[1].text = str(key), str(readable_value(value))
             row.cells[0].paragraphs[0].runs[0].bold = True
     elif kind == "table":
         _columns, headers, rows = _table_parts(block)

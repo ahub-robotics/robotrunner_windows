@@ -19,6 +19,7 @@ import logging
 import os
 import queue
 import random
+import re
 import string
 import sys
 import threading
@@ -281,21 +282,68 @@ class ConsoleEventHandler(logging.Handler):
         return _short(message, 500)
 
 
-def renamed_outputs(value: Any, depth: int = 0) -> list[str]:
-    """Avisos de archivos guardados con otro nombre porque el pedido ya existía (saved_to_free_name)."""
+_NUMBERED = re.compile(r"^(?P<stem>.+)_(?P<n>\d{1,2})(?P<ext>\.[A-Za-z0-9]{1,6})$")
+
+
+def _numbered_sibling(path_text: str) -> str | None:
+    """Si path es nombre_N.ext y nombre.ext existe y es anterior, devuelve nombre.ext.
+
+    Es lo que hacen los agentes cuando el destino pedido ya existe y no se pidió sobrescribirlo
+    (transform guarda en nombre_2, el agente excel recibe la sugerencia y elige otro número).
+    """
+    name = path_text.replace("\\", "/").rsplit("/", 1)[-1]
+    match = _NUMBERED.match(name)
+    if not match:
+        return None
+    try:
+        target = Path(path_text)
+        original = target.with_name(match["stem"] + match["ext"])
+        if original.is_file() and target.is_file() and original.stat().st_mtime <= target.stat().st_mtime:
+            return str(original)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def renamed_outputs(value: Any, depth: int = 0, _seen: set | None = None) -> list[str]:
+    """Avisos de archivos guardados con otro nombre porque el pedido ya existía.
+
+    Usa la marca explícita (saved_to_free_name + requested_path) y, para cualquier agente, una ruta
+    de salida nombre_N.ext junto a un nombre.ext anterior."""
+    seen = set() if _seen is None else _seen
     found: list[str] = []
-    if depth > 4:
+    if depth > 5:
         return found
+
+    def notice(requested: str, target: str) -> None:
+        if target not in seen:
+            seen.add(target)
+            found.append(f"⚠ {requested} ya existía y no se sobrescribió: guardado como {target}")
+
     if isinstance(value, dict):
         if value.get("saved_to_free_name"):
-            requested = value.get("requested_path") or "?"
-            target = value.get("path") or "?"
-            found.append(f"⚠ {requested} ya existía y no se sobrescribió: guardado como {target}")
+            notice(str(value.get("requested_path") or "?"), str(value.get("path") or "?"))
         for item in value.values():
             if isinstance(item, (dict, list)):
-                found.extend(renamed_outputs(item, depth + 1))
+                found.extend(renamed_outputs(item, depth + 1, seen))
+            elif isinstance(item, str):
+                original = _numbered_sibling(item)
+                if original:
+                    notice(original, item)
     elif isinstance(value, list):
         for item in value[:200]:
-            found.extend(renamed_outputs(item, depth + 1))
+            if isinstance(item, str):
+                original = _numbered_sibling(item)
+                if original:
+                    notice(original, item)
+            else:
+                found.extend(renamed_outputs(item, depth + 1, seen))
+    elif isinstance(value, str) and depth == 0:
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            found.extend(renamed_outputs(parsed, depth + 1, seen))
     return found
 

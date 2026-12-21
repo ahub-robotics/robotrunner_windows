@@ -341,7 +341,7 @@ def test_render_table_headers_dict_still_works(tmp_path):
     spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/t.docx", "content": [
         {"type": "table", "table": _FILAS, "headers": {"precio": "Precio"}}]}]}
     text = read_document_text(Path(run_operations(spec, {}, _config(tmp_path))["d"]["path"]))
-    assert "Precio" in text and "titulo" in text
+    assert "Precio" in text and "Titulo" in text  # la columna sin título se humaniza
 
 
 @pytest.mark.parametrize("headers, message", [
@@ -488,7 +488,7 @@ def test_plan_check_accepts_references_and_render_checks_them_resolved(tmp_path)
     from toolset.reports import read_document_text
     result = run_operations(spec, {"total": 32, "resumen": {"Media": 31.72}}, _config(tmp_path))
     text = read_document_text(Path(result["d"]["path"]))
-    assert "Total" in text and "32" in text and "31.72" in text
+    assert "Total" in text and "32" in text and "31,72" in text
 
 
 def test_console_warns_when_output_saved_under_another_name():
@@ -549,3 +549,17 @@ def test_contract_violation_is_content_error_repaired_on_retry(tmp_path):
     repaired = transform_call(retry, _config(tmp_path, transform={"repair_model": model}))
     assert model.prompts and "no cumple el contrato de salida" in model.prompts[0]
     assert repaired == {"total": 2}, repaired
+
+
+def test_report_defaults_are_readable_headers_and_two_decimals(tmp_path):
+    from toolset.reports import read_document_text
+
+    filas = [{"precio_medio": 31.7190625, "total_libros": 32, "titulo_mas_caro": "Boar Island"}]
+    spec = {"operations": [{"name": "d", "op": "render_document", "output": "doc/r.docx", "content": [
+        {"type": "table", "table": filas},
+        {"type": "key_values", "items": {"Precio medio (£)": 31.7190625, "Total": 32}},
+        {"type": "table", "table": filas, "columns": ["precio_medio"], "number_format": {"precio_medio": 3}}]}]}
+    text = read_document_text(Path(run_operations(spec, {}, _config(tmp_path))["d"]["path"]))
+    assert "Precio medio" in text and "Total libros" in text and "Titulo mas caro" in text
+    assert "precio_medio" not in text and "31.7190625" not in text
+    assert "31,72" in text and "32" in text and "31,719" in text  # number_format explícito manda

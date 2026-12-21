@@ -312,3 +312,25 @@ def test_override_and_explicit_paths_are_respected(tmp_path):
                                  which=lambda *a, **k: None) == r"C:\x\ab.exe"
     assert resolve_agent_browser("/opt/ab", environ={}, windows=True) == "/opt/ab"
     assert resolve_agent_browser(environ={"PATH": "/usr/bin"}, windows=False) == "agent-browser"
+
+
+def test_rename_warning_for_any_agent_numbered_output(tmp_path):
+    import os
+    import time
+    from toolset.console.live_log import renamed_outputs
+
+    old = tmp_path / "libros_mystery.xlsx"
+    new = tmp_path / "libros_mystery_1.xlsx"
+    old.write_bytes(b"a")
+    new.write_bytes(b"b")
+    past = time.time() - 600
+    os.utime(old, (past, past))
+    excel_result = {"path": str(new), "sheets": ["Libros", "Resumen"]}
+    assert renamed_outputs(excel_result) == [
+        f"⚠ {old} ya existía y no se sobrescribió: guardado como {new}"]
+    assert renamed_outputs(__import__("json").dumps(excel_result)) == renamed_outputs(excel_result)
+    lone = tmp_path / "informe_2024.xlsx"  # sin hermano «informe.xlsx»: no es un renombrado
+    lone.write_bytes(b"c")
+    assert renamed_outputs({"path": str(lone)}) == []
+    marked = {"doc": {"path": str(new), "requested_path": str(old), "saved_to_free_name": True}}
+    assert len(renamed_outputs(marked)) == 1  # sin duplicar el aviso

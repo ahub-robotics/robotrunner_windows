@@ -52,9 +52,10 @@ def _runtime(config):
 
 @tool("DocumentAgent")
 def document_task(task: str, config: RunnableConfig):
-    """Agente documental: inspecciona imágenes/PDF, realiza OCR local, revisa imágenes
-    y extrae campos conforme a un esquema con evidencia de origen, página y región.
+    """Agente documental de SOLO LECTURA: inspecciona imágenes/PDF, realiza OCR local, revisa
+    imágenes y extrae campos conforme a un esquema con evidencia de origen, página y región.
     Valida campos obligatorios, fechas e importes y comunica ausencias o ambigüedades.
+    No crea ni modifica archivos: para generar un Word, PDF o HTML usa transform con op render_document.
     """
     _selected, agent, invocation_lock = _runtime(config)
     with invocation_lock:

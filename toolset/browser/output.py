@@ -188,6 +188,7 @@ def format_cli_output(stdout: str, stderr: str, exit_code: int, max_output: int)
     """
     if type(max_output) is not int or max_output < 1:
         raise ValueError("max_output must be a positive integer")
+    stdout, stderr = stdout or "", stderr or ""  # un lector que falló deja None: se trata como vacío
     original = stdout.strip()
     outer = {"ok": exit_code == 0, "exit_code": exit_code,
              "stdout": original, "stderr": stderr[:4000]}

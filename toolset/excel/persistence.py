@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import date, datetime, time, timedelta
-import fcntl
+from toolset.file_lock import lock_file, unlock_file
 import hashlib
 import json
 import math
@@ -330,7 +330,7 @@ class ExcelPersistenceContext:
                 raise PersistenceError("The destination directory does not exist")
             self._handle = open(self.path.with_name(self.path.name + ".rpa.lock"), "a+b")
             try:
-                fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_file(self._handle, blocking=False)
             except BlockingIOError as exc:
                 raise PersistenceBusyError("Another process owns this workbook") from exc
             self._baseline_signature = _signature(self.path)
@@ -566,6 +566,7 @@ class ExcelPersistenceContext:
             _close(self._baseline_book)
             self._baseline_book = None
         if self._handle is not None:
+            unlock_file(self._handle)
             self._handle.close()
             self._handle = None
         if self._owns_lock:

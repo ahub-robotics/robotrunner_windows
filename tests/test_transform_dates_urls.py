@@ -89,6 +89,30 @@ def test_excel_tasks_cannot_carry_calculations():
     rule(N(instructions="Escribe en la hoja Consolidado las filas recibidas, con las columnas pedidas"))
 
 
+@pytest.mark.parametrize("text", [
+    "Genera informe_mystery.docx con las cifras del resumen y una tabla con los 5 libros",
+    "Crea el informe en Word con el resumen",
+    "Guarda un PDF resumen.pdf con la tabla de equipos",
+    "Write report.html with the figures",
+])
+def test_document_agent_cannot_be_asked_to_create_files(text):
+    from types import SimpleNamespace as N
+    from models.Plan import INSTRUCTION_VALIDATORS
+    with pytest.raises(ValueError, match="render_document"):
+        INSTRUCTION_VALIDATORS["document"](N(instructions=text))
+
+
+@pytest.mark.parametrize("text", [
+    "Lee factura.pdf y extrae el número, la fecha y el importe total",
+    "Haz OCR de escaneo.pdf y guarda los campos que pide el esquema",
+    "Inspecciona contrato.docx y devuelve las partes firmantes",
+])
+def test_document_agent_reading_tasks_pass(text):
+    from types import SimpleNamespace as N
+    from models.Plan import INSTRUCTION_VALIDATORS
+    INSTRUCTION_VALIDATORS["document"](N(instructions=text))
+
+
 def test_table_op_output_must_be_declared_as_object_not_array():
     import json
     from types import SimpleNamespace as N

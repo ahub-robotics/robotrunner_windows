@@ -122,6 +122,12 @@ def validate(operation: dict) -> None:
         value = operation.get(key)
         if enum_op == op and key in operation and not _is_ref(value) and value not in allowed:
             raise ValueError(f"{name}: {key}={value!r} no válido en {op}; usa {list(allowed)}")
+    if op == "render_document" and "content" in operation:
+        from toolset.reports.render import ReportError, check_content
+        try:
+            check_content(operation["content"])
+        except ReportError as exc:
+            raise ValueError(f"{name}: render_document: {exc}") from None
     if op == "filter" and not _is_ref(operation["where"]):
         where = operation["where"]
         if not isinstance(where, list) or not where:
@@ -290,7 +296,7 @@ def run(operation: dict, config: Any, owner: str | None = None) -> Any:
     except FileExistsError as exc:
         raise OperationError(f"el destino ya existe: {exc}. Usa otra ruta u overwrite=true si es un resultado "
                              "anterior de este mismo proceso") from None
-    except (KeyError, ValueError, TypeError) as exc:
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError) as exc:
         raise OperationError(f"{type(exc).__name__}: {exc}") from None
 
 

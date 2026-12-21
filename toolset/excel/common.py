@@ -14,6 +14,8 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
+from toolset.system.common import fsync_file, sync_directory
+
 from .schemas import DateValue
 
 MAX_ROW = 1_048_576
@@ -109,16 +111,11 @@ def atomic_output(path: Path, *, overwrite: bool = False):
         yield temporary
         # Flush bytes before publishing the name. A successful tool return must
         # not merely describe a replacement still pending in userspace buffers.
-        with temporary.open("rb") as stream:
-            os.fsync(stream.fileno())
+        fsync_file(temporary)
         if overwrite:
             os.replace(temporary, path)
         else:
             os.link(temporary, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)

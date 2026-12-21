@@ -1,10 +1,18 @@
 import json
+import os
 import sys
 import textwrap
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
+
+from toolset.console.launch import load_robot_env, parse_launch_argument
+
+# Lanzado por Robot Runner: los agentes crean sus modelos al importarse y necesitan ya las
+# claves, así que los secretos de la máquina se cargan antes de importar nada más.
+if len(sys.argv) > 1 and parse_launch_argument(sys.argv[1]) is not None:
+    load_robot_env()
 
 from langchain_core.messages import HumanMessage
 
@@ -35,7 +43,8 @@ from agents.CaptchaSolverAgent import captcha_settings
 from agents.TransformAgent import transform_agent
 from agents.DatabaseAgent import database_task, close_database_runtimes
 from toolset.browser.tab_cleanup import RunTabTracker
-from toolset.console import apply_launch_arguments
+from toolset.console import apply_launch_arguments, launch_request, resolve_launch_request
+from toolset.console.live_log import ConsoleEventHandler, ConsoleLogStream
 
 
 def crear_agentes(config=None):
@@ -306,14 +315,153 @@ def build_config(execution_run_id, execution_directory, agent_logger):
 
 
 
+def _launched_by_console():
+    return len(sys.argv) > 1 and parse_launch_argument(sys.argv[1]) is not None
+
+
+def _prepare_unattended():
+    """Arranque desde Robot Runner: carpeta del robot, salida UTF-8 y secretos de la máquina."""
+    # El runner lanza main.py desde su propia carpeta: runs/, outputs/ y .rpa/ van junto al robot.
+    os.chdir(Path(__file__).resolve().parent)
+    # En Windows la tubería usa cp1252 y los acentos o emojis tumbarían el print.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    env_file = load_robot_env()
+    print(f"Robot Console · secretos de la máquina: {env_file or 'no hay archivo (RPA_ENV_FILE o ~/Robot/rpa-agent.env)'}")
+
+
+#: Logs en vivo hacia Robot Console (solo cuando la consola lanzó el robot).
+_LIVE_LOG = None
+
+
+def _start_live_log():
+    """Abre el envío en segundo plano de logs a la consola, si hay ExecutionId."""
+    global _LIVE_LOG
+    if _LIVE_LOG is None:
+        _LIVE_LOG = ConsoleLogStream.from_environment(
+            fallback_path=Path("runs").resolve() / "console_logs_fallback.jsonl")
+    return _LIVE_LOG
+
+
+def _close_live_log(timeout=15.0):
+    """Vacía la cola de logs pendientes (con límite de tiempo) antes de salir."""
+    global _LIVE_LOG
+    stream, _LIVE_LOG = _LIVE_LOG, None
+    if stream is None:
+        return None
+    stats = stream.close(timeout=timeout)
+    if stats["failed"] or stats["dropped"]:
+        print(f"Logs a Robot Console · enviados {stats['sent']} · fallidos {stats['failed']}"
+              f" · descartados {stats['dropped']}", file=sys.stderr)
+    return stats
+
+
+def _console_log(message, level="log"):
+    """Deja una línea en el log de la ejecución en Robot Console (best effort, no bloquea)."""
+    try:
+        if _LIVE_LOG is not None:
+            _LIVE_LOG.send(message, level)
+            return
+        from toolset.console import ConsoleExecutor
+
+        ConsoleExecutor().log(message, level)
+    except Exception:  # noqa: BLE001 - el log nunca impide arrancar
+        pass
+
+
+def _plan_lines(tasks, depth=0):
+    """El recorrido del plan, una línea por paso, para el log de la consola."""
+    lines = []
+    for task in tasks:
+        owner = task.get("agent") or task["kind"]
+        lines.append(f"{'  ' * depth}- {preview(task['title'], 140)} [{owner}] · {task['id']}")
+        if task["kind"] == "loop":
+            lines.extend(_plan_lines(task.get("get_transactions", []), depth + 1))
+            lines.append(f"{'  ' * (depth + 1)}Por cada {task['item_name']}:")
+            lines.extend(_plan_lines(task["body"], depth + 2))
+        elif task["kind"] == "conditional":
+            for case in task["cases"]:
+                lines.append(f"{'  ' * (depth + 1)}Caso {case['value']}:")
+                lines.extend(_plan_lines(case["tasks"], depth + 2))
+            if task.get("default_case"):
+                lines.append(f"{'  ' * (depth + 1)}Por defecto:")
+                lines.extend(_plan_lines(task["default_case"]["tasks"], depth + 2))
+    return lines
+
+
+_FILE_KEYS = {"path", "file", "file_path", "output_path", "output_file", "excel_path", "filename"}
+
+
+def _output_files(value, found=None):
+    """Rutas de archivo que aparecen en las salidas (claves tipo ``path`` o rutas existentes)."""
+    found = [] if found is None else found
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, str) and key.lower() in _FILE_KEYS and item.strip():
+                if item not in found:
+                    found.append(item)
+            else:
+                _output_files(item, found)
+    elif isinstance(value, list):
+        for item in value[:200]:
+            _output_files(item, found)
+    elif isinstance(value, str) and len(value) < 400 and Path(value).suffix:
+        try:
+            if Path(value).is_file() and value not in found:
+                found.append(value)
+        except OSError:
+            pass
+    return found
+
+
+def _log_final_result(state):
+    status = state.get("status")
+    lines = [f"Resultado de la ejecución: {status}"]
+    for task_id, output in (state.get("outputs") or {}).items():
+        lines.append(f"  {task_id}: {_result_summary(output)}")
+    files = _output_files(state.get("outputs") or {})
+    if files:
+        lines.append("Archivos de salida:")
+        lines.extend(f"  {path}" for path in files)
+    _console_log("\n".join(lines), "log" if status == "completed" else "syex")
+    error = state.get("error")
+    if error:
+        where = " · ".join(str(error[k]) for k in ("task_path", "agent_id") if error.get(k))
+        _console_log(f"Error{f' en {where}' if where else ''}: "
+                     f"{preview(error.get('message', error), 4000)}", "syex")
+
+
 def main():
     # Lanzado por Robot Console: argv[1] trae RobotId, ExecutionId, url, token y params
     # (formato de robot-manager). Se exporta para que el agente console envíe logs y use colas.
-    apply_launch_arguments(sys.argv)
+    launch = apply_launch_arguments(sys.argv)
+    unattended = launch is not None
+    if unattended:
+        _prepare_unattended()
+        _start_live_log()
     # ---------------------------------------------------------
     # 1. DEFINIR LA TAREA
     # ---------------------------------------------------------
-    request = (
+    # Desde la consola, la petición llega en params["request"]; en local se usa esta.
+    # Sin params (p. ej. ejecución creada por la API), se usa el valor por defecto del formulario.
+    request, request_source, missing_reason = (
+        resolve_launch_request(launch) if unattended else (None, None, None))
+    if unattended and not request:
+        message = ("Robot Console no envió la petición: añade el parámetro 'request' al robot. "
+                   f"{missing_reason or ''}").strip()
+        print(f"❌ {message}", file=sys.stderr)
+        _console_log(message, "system_exception")
+        return {"status": "failed", "stage": "launch", "run_id": None,
+                "error": {"message": "Falta el parámetro 'request'.", "detail": missing_reason},
+                "outputs": {}}
+    if request_source == "form_default":
+        note = "request tomado del valor por defecto del formulario del robot"
+        print(f"ℹ️  {note}: {preview(request, 300)}")
+        _console_log(f"{note}: {request}")
+    elif unattended:
+        _console_log(f"Petición recibida: {request}")
+    request = request or (
         "Go to coches.net, accept cookies if necessary, "
         "and search for an Audi Q5. "
         "Filter results with a price between 25,000 and 30,000 EUR "
@@ -335,6 +483,11 @@ def main():
     )
 
     config = build_config(execution_run_id, execution_directory, agent_logger)
+    if unattended:
+        # Sin nadie delante de la terminal: las validaciones humanas van a una cola de la consola.
+        human = config["configurable"].setdefault("human", {})
+        if human.get("default_channel", "terminal") == "terminal":
+            human["default_channel"] = "robot_console"
 
     # Pestañas abiertas antes de la ejecución: no se tocan al limpiar.
     browser_tabs = RunTabTracker().start()
@@ -367,7 +520,9 @@ def main():
             plan, recipe = reused
             print(f"\nRECETA REUTILIZADA · {recipes.path(request)} · usos previos: {recipe['uses']}"
                   " · sin reconocimiento ni planificador")
+            _console_log(f"Receta reutilizada (usos previos: {recipe['uses']}): sin reconocimiento ni planificador")
         else:
+            _console_log("Reconociendo las fuentes y preparando el plan…")
             resolve_recon_settings(config)
             recon = run_recon(request, config, directory=execution_directory)
             print_recon_summary(recon)
@@ -403,6 +558,11 @@ def main():
         _print_plan_tasks(plan.model_dump(mode="json")["tasks"])
         for blocker in plan.blockers:
             print(f"  Bloqueo: {preview(blocker, 500)}")
+        _console_log("\n".join([
+            f"Plan generado: {preview(plan.objective, 1000)}",
+            *_plan_lines(plan.model_dump(mode="json")["tasks"]),
+            *(f"Bloqueo: {preview(blocker, 500)}" for blocker in plan.blockers),
+        ]))
 
         # -----------------------------------------------------
         # 5. CONECTAR LOS AGENTES REALES
@@ -423,6 +583,9 @@ def main():
             user_request=request,
             **execution_settings,
         ) as executor:
+            if _LIVE_LOG is not None:
+                # Inicio y fin de cada paso, reintentos y errores, en vivo en la consola.
+                executor.log.logger.addHandler(ConsoleEventHandler(_LIVE_LOG))
 
             print("\nINICIANDO EJECUCIÓN")
             print(f"Carpeta: {execution_directory.resolve()}")
@@ -455,7 +618,9 @@ def main():
 
                 # Permite inspeccionar, responder, publicar eventos,
                 # reintentar y continuar utilizando el mismo ejecutor.
-                DebugConsole(executor).cmdloop()
+                # Lanzado por el runner no hay terminal: se termina con el estado tal cual.
+                if not unattended:
+                    DebugConsole(executor).cmdloop()
 
                 state = executor.inspect()
 
@@ -470,6 +635,8 @@ def main():
                 print(textwrap.fill(f"{task_id}: {_result_summary(output)}", width=110,
                                     initial_indent="  ", subsequent_indent="    "))
             print(f"Registro: {executor.log.log_path.resolve()}")
+            if unattended:
+                _log_final_result(state)
 
             if recipes:
                 completed = state["status"] == "completed"
@@ -485,10 +652,14 @@ def main():
         print("\nPLANIFICACIÓN NO RESUELTA")
         _print_execution_error(error)
         print(f"Diagnóstico: {exc.diagnostics_path}")
+        _console_log(f"Planificación no resuelta: {preview(error.get('message', error), 4000)}", "syex")
         return {
             "status": "failed", "stage": "planning", "run_id": execution_run_id,
             "error": error, "outputs": {},
         }
+    except Exception as exc:
+        _console_log(f"Error inesperado: {type(exc).__name__}: {preview(str(exc), 4000)}", "syex")
+        raise
     finally:
         try:
             print("\nRESUMEN COMPLETO: PLANNER Y ESPECIALISTAS")
@@ -522,8 +693,13 @@ def main():
 if __name__ == "__main__":
     import sys
 
-    outcome = main()
-    if isinstance(outcome, dict) and outcome.get("status") in {"failed", "blocked", "aborted"}:
+    try:
+        outcome = main()
+    finally:
+        _close_live_log()
+    # Lanzado por el runner, una espera sin resolver tampoco es un final correcto.
+    failed_states = {"failed", "blocked", "aborted"} | ({"waiting"} if _launched_by_console() else set())
+    if isinstance(outcome, dict) and outcome.get("status") in failed_states:
         # Aviso final visible (tras el resumen de costes) y código de salida de error.
         status, stage, run_id = outcome["status"], outcome.get("stage", "execution"), outcome.get("run_id")
         print(f"\n❌ EJECUCIÓN FALLIDA · fase: {'planificación' if stage == 'planning' else stage}"

@@ -570,11 +570,11 @@ async def _no_cache_static(request, call_next):
 
 def _scheduler_lock():
     """Solo un proceso servidor lanza trabajos: si quedara otro vivo, no duplica ejecuciones."""
-    import fcntl
+    from toolset.file_lock import lock_file
     WEB_DIR.mkdir(parents=True, exist_ok=True)
     handle = open(WEB_DIR / "scheduler.lock", "w")
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_file(handle, blocking=False)
     except OSError:
         handle.close()
         return None

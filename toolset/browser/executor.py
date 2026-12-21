@@ -5,6 +5,7 @@ for all categories or get_toolset(groups=[...]) for curated agent capabilities.
 """
 from __future__ import annotations
 
+from toolset.browser.cli_path import resolve_agent_browser
 import json
 import math
 import os
@@ -88,7 +89,7 @@ class BrowserExecutor(ForegroundMixin):
         self.session = session
         self._operation_lock = _session_lock(session)
         self._transaction_state = threading.local()
-        self.executable = executable
+        self.executable = resolve_agent_browser(executable)
         self.timeout = timeout
         self.allowed_domains = allowed_domains
         self.enable_sensitive = enable_sensitive
@@ -156,8 +157,10 @@ class BrowserExecutor(ForegroundMixin):
         try:
             # Dialogs stay open until the workflow resolves them explicitly.
             env = {**os.environ, "AGENT_BROWSER_NO_AUTO_DIALOG": os.environ.get("AGENT_BROWSER_NO_AUTO_DIALOG", "1")}
-            p = subprocess.run(command, input=stdin, capture_output=True, text=True,
-                               timeout=timeout, check=False, env=env)
+            # agent-browser escribe UTF-8; sin encoding, Windows decodifica con cp1252 y un carácter
+            # no representable deja stdout en None (el hilo lector falla en silencio).
+            p = subprocess.run(command, input=stdin, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, check=False, env=env)
         except FileNotFoundError as exc:
             return json.dumps({"ok": False, "error": f"agent-browser not installed: {exc}"})
         except subprocess.TimeoutExpired:

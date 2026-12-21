@@ -719,6 +719,28 @@ def _no_calculations_in_office_agent(task: Any) -> None:
             "solo las escriba, sin la palabra calcular ni agrupar en sus instrucciones.")
 
 
+_CREATE_FILE = re.compile(
+    r"\b(gener|cre|guard|redact|escrib|export|produc|rellen|generate|create|save|write|export|produce)\w*\b"
+    r"[^.;\n]{0,120}?(?:\.(?:docx?|pdf|html?)\b|\b(?:informe|documento|report|document)\s+(?:en\s+|as\s+)?"
+    r"(?:word|pdf|html)\b)", re.IGNORECASE)
+
+
+def _document_agent_only_reads(task: Any) -> None:
+    """Regla determinista: el agente document solo LEE (OCR, inspección, extracción de campos).
+
+    Crear un Word, PDF o HTML es de transform con op render_document; si se encarga a document,
+    el paso falla en ejecución porque no tiene herramientas de escritura.
+    """
+    text = str(getattr(task, "instructions", "") or "")
+    match = _CREATE_FILE.search(text)
+    if match:
+        raise ValueError(
+            f"las instrucciones piden crear un documento ({match.group(0)[:80]!r}), pero el agente document solo "
+            "lee documentos (OCR, inspección y extracción de campos) y no crea archivos. Genera Word/PDF/HTML "
+            "en una tarea transform con op render_document y pásale como inputs TODOS los datos que el "
+            "documento debe mostrar (cifras del resumen, tablas).")
+
+
 def _validate_agent_instructions(tasks: Any) -> None:
     errors = []
     for task in iter_tasks(tasks):
@@ -1557,3 +1579,4 @@ __all__ = [
 
 
 register_instruction_validator("excel", _no_calculations_in_office_agent)
+register_instruction_validator("document", _document_agent_only_reads)

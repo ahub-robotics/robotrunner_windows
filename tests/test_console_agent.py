@@ -357,3 +357,54 @@ def test_file_lock_is_exclusive(tmp_path):
         unlock_file(first)
         lock_file(second, blocking=False)
         unlock_file(second)
+
+
+def test_request_comes_from_params_first(console):
+    from toolset.console import resolve_launch_request
+
+    _executor, state, env = console
+    launch = {"RobotId": "R1", "ExecutionId": "EX1", "params": {"request": "  haz algo  "}}
+    assert resolve_launch_request(launch, dict(env)) == ("haz algo", "params", None)
+    assert not any("/api/robots/" in str(r) for r in state.requests)
+
+
+def test_request_falls_back_to_the_form_default(console):
+    from toolset.console import resolve_launch_request
+
+    _executor, state, env = console
+    state.robots.append({
+        "RobotId": "R2", "Name": "rpa", "description": "", "framework": "", "private": "True",
+        "formModel": '<form-template ><fields><field type="text" required="true" label="Request" '
+                     'class-name="form-control" name="request" subtype="text" '
+                     'value="Abre https://quotes.toscrape.com y guarda citas.xlsx"></field>'
+                     '</fields></form-template>'})
+    launch = {"RobotId": "R2", "ExecutionId": "EX1", "params": "None"}
+    request, source, reason = resolve_launch_request(launch, dict(env))
+    assert (request, source, reason) == (
+        "Abre https://quotes.toscrape.com y guarda citas.xlsx", "form_default", None)
+
+
+def test_form_default_reads_textarea_text_and_ignores_other_fields():
+    from toolset.console.launch import form_default_request
+
+    xml = ('<form-template><fields><field type="text" name="mail" value="a@b.c"></field>'
+           '<field type="textarea" name="request">  Extrae las citas  </field></fields></form-template>')
+    assert form_default_request(xml) == "Extrae las citas"
+    assert form_default_request('<form-template><fields><field name="request" value="  ">'
+                                '</field></fields></form-template>') is None
+    assert form_default_request("<roto") is None
+    assert form_default_request(None) is None
+
+
+def test_missing_request_keeps_failing_with_a_clear_reason(console):
+    from toolset.console import resolve_launch_request
+
+    _executor, _state, env = console
+    # R1's form has no 'request' field.
+    request, source, reason = resolve_launch_request({"RobotId": "R1", "params": None}, dict(env))
+    assert request is None and source is None and "request" in reason
+    # Unknown robot: the console answers 404; nothing leaks the token.
+    request, _source, reason = resolve_launch_request({"RobotId": "NOPE"}, dict(env))
+    assert request is None and TOKEN not in reason
+    # Without console connection data.
+    assert resolve_launch_request({"RobotId": "R1"}, {})[0] is None

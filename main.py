@@ -43,7 +43,7 @@ from agents.CaptchaSolverAgent import captcha_settings
 from agents.TransformAgent import transform_agent
 from agents.DatabaseAgent import database_task, close_database_runtimes
 from toolset.browser.tab_cleanup import RunTabTracker
-from toolset.console import apply_launch_arguments, launch_request
+from toolset.console import apply_launch_arguments, launch_request, resolve_launch_request
 
 
 def crear_agentes(config=None):
@@ -330,6 +330,16 @@ def _prepare_unattended():
     print(f"Robot Console · secretos de la máquina: {env_file or 'no hay archivo (RPA_ENV_FILE o ~/Robot/rpa-agent.env)'}")
 
 
+def _console_log(message, level="log"):
+    """Deja una línea en el log de la ejecución en Robot Console (best effort)."""
+    try:
+        from toolset.console import ConsoleExecutor
+
+        ConsoleExecutor().log(message, level)
+    except Exception:  # noqa: BLE001 - el log nunca impide arrancar
+        pass
+
+
 def main():
     # Lanzado por Robot Console: argv[1] trae RobotId, ExecutionId, url, token y params
     # (formato de robot-manager). Se exporta para que el agente console envíe logs y use colas.
@@ -341,11 +351,21 @@ def main():
     # 1. DEFINIR LA TAREA
     # ---------------------------------------------------------
     # Desde la consola, la petición llega en params["request"]; en local se usa esta.
-    request = launch_request(launch) if unattended else None
+    # Sin params (p. ej. ejecución creada por la API), se usa el valor por defecto del formulario.
+    request, request_source, missing_reason = (
+        resolve_launch_request(launch) if unattended else (None, None, None))
     if unattended and not request:
-        print("❌ Robot Console no envió la petición: añade el parámetro 'request' al robot.", file=sys.stderr)
+        message = ("Robot Console no envió la petición: añade el parámetro 'request' al robot. "
+                   f"{missing_reason or ''}").strip()
+        print(f"❌ {message}", file=sys.stderr)
+        _console_log(message, "system_exception")
         return {"status": "failed", "stage": "launch", "run_id": None,
-                "error": {"message": "Falta el parámetro 'request'."}, "outputs": {}}
+                "error": {"message": "Falta el parámetro 'request'.", "detail": missing_reason},
+                "outputs": {}}
+    if request_source == "form_default":
+        note = "request tomado del valor por defecto del formulario del robot"
+        print(f"ℹ️  {note}: {preview(request, 300)}")
+        _console_log(f"{note}: {request}")
     request = request or (
         "Go to coches.net, accept cookies if necessary, "
         "and search for an Audi Q5. "

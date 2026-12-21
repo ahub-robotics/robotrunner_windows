@@ -157,8 +157,10 @@ class BrowserExecutor(ForegroundMixin):
         try:
             # Dialogs stay open until the workflow resolves them explicitly.
             env = {**os.environ, "AGENT_BROWSER_NO_AUTO_DIALOG": os.environ.get("AGENT_BROWSER_NO_AUTO_DIALOG", "1")}
-            p = subprocess.run(command, input=stdin, capture_output=True, text=True,
-                               timeout=timeout, check=False, env=env)
+            # agent-browser escribe UTF-8; sin encoding, Windows decodifica con cp1252 y un carácter
+            # no representable deja stdout en None (el hilo lector falla en silencio).
+            p = subprocess.run(command, input=stdin, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, check=False, env=env)
         except FileNotFoundError as exc:
             return json.dumps({"ok": False, "error": f"agent-browser not installed: {exc}"})
         except subprocess.TimeoutExpired:
